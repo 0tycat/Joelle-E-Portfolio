@@ -19,15 +19,15 @@
         <div class="header-main-content">
           <h2 class="greeting">Hello :D</h2>
           <h3 class="intro-title">My name is Joelle Low</h3>
-          <p class="intro-text">I am a third-year undergraduate student pursuing a Bachelor of Science (Information Systems) degree in Singapore Management University.</p>
+          <p class="intro-text">I am a final-year undergraduate student pursuing a Bachelor of Science (Information Systems) degree in Singapore Management University.</p>
           
           <h3 class="intro-title">I am an avid learner</h3>
           <p class="intro-text">— who is eager to acquire new experiences and apply my current capabilities into different settings. I aspire to be able to make impactful changes in people's lives. I am open to learning new things!</p>
 
           <div class="header-buttons">
-            <button class="btn btn-outline">RESUME</button>
-            <button class="btn btn-outline">Projects</button>
-            <button class="btn btn-outline" @click="showActivities = true">Experience</button>
+            <button class="btn btn-outline" @click="router.push('/resume')">RESUME</button>
+            <button class="btn btn-outline" @click="router.push('/projects')">Projects</button>
+            <button class="btn btn-outline" @click="showActivities = true; $nextTick(() => $el.querySelector('.activities-section')?.scrollIntoView({ behavior: 'smooth' }))">Activities</button>
           </div>
 
           <button class="read-more-btn" @click="showFullIntro = !showFullIntro">
@@ -181,6 +181,7 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { apiGet, postEPortfolio, deleteEPortfolio, putEPortfolio, deleteEPortfolioFile } from '../lib/api.js'
 import { isAuthed as authIsAuthed } from '../lib/auth.js'
 import Modal from '../components/Modal.vue'
@@ -193,7 +194,9 @@ const items = ref([])
 const loading = ref(true)
 const error = ref('')
 const isAuthed = authIsAuthed
-const showActivities = ref(false)
+const router = useRouter()
+// This page is now the owner's activities editor (/activities), so show the list by default
+const showActivities = ref(true)
 const showFullIntro = ref(false)
 const newItem = ref({
   activity_name: '',

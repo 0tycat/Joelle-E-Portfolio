@@ -3,10 +3,49 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Joelle E-Portfolio</title>
+    <title>Joelle Low · Information Systems @ SMU | Portfolio</title>
+    <meta
+      name="description"
+      content="Portfolio of Joelle Low, a final-year Information Systems student at Singapore Management University: projects, experience, skills and how to get in touch."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0f766e" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Social link previews (LinkedIn, WhatsApp, Telegram read these without running JS) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Joelle Low · Information Systems @ SMU" />
+    <meta
+      property="og:description"
+      content="Final-year Information Systems student at SMU: projects, experience, skills and contact."
+    />
+    <!-- TODO after deploying: add your live URL and a 1200×630 preview image (absolute URLs)
+    <meta property="og:url" content="https://YOUR-SITE.netlify.app/" />
+    <meta property="og:image" content="https://YOUR-SITE.netlify.app/og-image.png" />
+    <link rel="canonical" href="https://YOUR-SITE.netlify.app/" />
+    -->
+    <meta name="twitter:card" content="summary" />
+
+    <!-- Inter (one clean typeface instead of the cursive/system mix) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+    <!-- Apply the saved / system theme before first paint (prevents a light/dark flash) -->
+    <script>
+      (function () {
+        var t = null
+        try { t = localStorage.getItem('theme') } catch (e) {}
+        if (t !== 'light' && t !== 'dark') {
+          t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.setAttribute('data-theme', t)
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>This portfolio needs JavaScript enabled to display.</noscript>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

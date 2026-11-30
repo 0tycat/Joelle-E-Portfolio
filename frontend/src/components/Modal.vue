@@ -14,12 +14,25 @@
 </template>
 
 <script setup>
+import { onBeforeUnmount, watch } from 'vue'
+import { lockScroll, unlockScroll } from '../lib/scrollLock.js'
+
 const props = defineProps({
   open: { type: Boolean, default: false },
   title: { type: String, default: '' }
 })
 const emit = defineEmits(['close'])
 function emitClose(){ emit('close') }
+
+// Stop the page scrolling behind the modal (per-instance flag + shared counter)
+let locked = false
+function setLocked(on){
+  if(on === locked) return
+  locked = on
+  on ? lockScroll() : unlockScroll()
+}
+watch(() => props.open, (v) => setLocked(!!v), { immediate: true })
+onBeforeUnmount(() => setLocked(false))
 </script>
 
 <style scoped>
@@ -31,6 +44,7 @@ function emitClose(){ emit('close') }
   align-items: center;
   justify-content: center;
   z-index: 1000;
+  overscroll-behavior: contain;
 }
 .modal-card{
   width: min(720px, 92vw);

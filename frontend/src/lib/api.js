@@ -11,6 +11,47 @@ export async function apiGet(path){
   return await res.json()
 }
 
+// ── Public read helpers for the one-page portfolio ────────────────────────────
+// The backend runs on Render's free tier, which sleeps when idle and can take
+// 30–60s to wake. getCached() implements stale-while-revalidate:
+//   • `cached` — the last good response saved in localStorage (or null), shown instantly
+//   • `fresh`  — a promise for the live response (with a timeout), which refreshes the cache
+const CACHE_PREFIX = 'portfolio-cache:v1:'
+
+function readCache(path){
+  try{
+    const raw = localStorage.getItem(CACHE_PREFIX + path)
+    return raw ? JSON.parse(raw) : null
+  }catch{ return null }
+}
+
+function writeCache(path, data){
+  try{ localStorage.setItem(CACHE_PREFIX + path, JSON.stringify({ data, ts: Date.now() })) }
+  catch{ /* quota exceeded / storage blocked — caching is only a nicety */ }
+}
+
+export async function fetchJson(path, { timeoutMs = 70000 } = {}){
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try{
+    const res = await fetch(`${API_URL}${path}`, { headers: { ...authHeader() }, signal: controller.signal })
+    if(!res.ok) throw new Error(`Request failed (${res.status})`)
+    return await res.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function getCached(path, { transform = (d) => d, timeoutMs } = {}){
+  const hit = readCache(path)
+  const fresh = fetchJson(path, { timeoutMs }).then((raw) => {
+    const data = transform(raw)
+    writeCache(path, data)
+    return data
+  })
+  return { cached: hit ? hit.data : null, fresh }
+}
+
 export async function apiPost(path, body){
   const res = await fetch(`${API_URL}${path}`,{
     method:'POST',

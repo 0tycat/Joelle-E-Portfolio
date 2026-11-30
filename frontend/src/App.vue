@@ -1,7 +1,8 @@
 <template>
   <div class="app">
+    <a href="#main" class="skip-link">Skip to content</a>
     <TopNavbar />
-    <main class="content">
+    <main id="main" class="content" tabindex="-1">
       <router-view />
     </main>
 
@@ -25,16 +26,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { useTheme } from './lib/theme.js'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+import './lib/theme.js' // applies the saved theme on startup
 import { logout, initializeAuth } from './lib/auth.js'
 import { useSessionTimeout } from './lib/sessionTimeout.js'
 import TopNavbar from './components/TopNavbar.vue'
 import '@fortawesome/fontawesome-free/css/all.min.css'
 
-const { isDark } = useTheme()
 const showSessionWarning = ref(false)
-const isInitializing = ref(true)
 
 // Use session timeout composable
 useSessionTimeout()
@@ -62,8 +61,7 @@ const handleLogoutNow = () => {
 onMounted(async () => {
   // Initialize auth on app startup - validate tokens and potentially refresh them
   await initializeAuth()
-  isInitializing.value = false
-  
+
   window.addEventListener('session:warning', handleSessionWarning)
   window.addEventListener('session:expired', handleSessionExpired)
 })
@@ -75,18 +73,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.app {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  overflow: hidden;
-}
-
-.content {
-  flex: 1;
-  padding: 20px;
-  overflow: auto;
-  height: 100%;
+/* Layout for .app/.content lives in styles.css (the document scrolls, not an inner div) */
+.content:focus {
+  outline: none;
 }
 
 .session-modal-overlay {
