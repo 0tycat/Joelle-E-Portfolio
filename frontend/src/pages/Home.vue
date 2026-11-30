@@ -281,6 +281,9 @@
         <RouterLink to="/projects">Projects &amp; community</RouterLink> ·
         <RouterLink to="/activities">Activities</RouterLink>
       </p>
+      <p v-else class="owner-bar">
+        <RouterLink to="/login" class="editor-login"><i class="fas fa-lock" aria-hidden="true"></i> Editor login</RouterLink>
+      </p>
     </footer>
 
     <!-- Friendly notice while the free-tier backend wakes up -->
@@ -1106,6 +1109,14 @@ onBeforeUnmount(() => {
 }
 .site-footer p{ margin: 4px 0; }
 .owner-bar a{ color: var(--accent); }
+.owner-bar .editor-login{
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: .8rem;
+  text-decoration: none;
+}
+.owner-bar .editor-login:hover{ color: var(--accent); text-decoration: underline; }
 
 /* ── Loading skeletons ── */
 .skeletons{ display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
