@@ -1,6 +1,6 @@
 <template>
   <section>
-    <h2>Admin Login</h2>
+    <h2>Editor's Login</h2>
     <form class="card" @submit.prevent="login">
       <label for="login-email">Email</label>
       <input id="login-email" class="input" v-model="email" type="email" autocomplete="username" placeholder="you@example.com" />

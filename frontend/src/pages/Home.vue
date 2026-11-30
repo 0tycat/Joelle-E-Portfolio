@@ -276,13 +276,13 @@
     <footer class="site-footer">
       <p>© {{ year }} {{ profile.name }} · Built with Vue 3, Flask &amp; Supabase</p>
       <p v-if="isAuthed" class="owner-bar">
-        Signed in as owner — manage content:
+        Signed in as editor — manage content:
         <RouterLink to="/resume">Work, education &amp; skills</RouterLink> ·
         <RouterLink to="/projects">Projects &amp; community</RouterLink> ·
         <RouterLink to="/activities">Activities</RouterLink>
       </p>
       <p v-else class="owner-bar">
-        <RouterLink to="/login" class="editor-login"><i class="fas fa-lock" aria-hidden="true"></i> Editor login</RouterLink>
+        <RouterLink to="/login" class="editor-login"><i class="fas fa-lock" aria-hidden="true"></i> Editor's Login</RouterLink>
       </p>
     </footer>
 

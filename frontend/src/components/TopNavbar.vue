@@ -53,8 +53,13 @@
           </a>
         </li>
 
-        <!-- Owner-only tools (the login page itself is reachable at /login) -->
-        <template v-if="isAuthed">
+        <!-- Editor's Login (visitors) / owner-only tools (when signed in) -->
+        <li v-if="!isAuthed" class="nav-item auth-item">
+          <RouterLink to="/login" class="btn-nav btn-login" @click="closeMenu">
+            <i class="fas fa-lock" aria-hidden="true"></i> Editor's Login
+          </RouterLink>
+        </li>
+        <template v-else>
           <li class="nav-item owner-item">
             <RouterLink to="/resume" class="nav-link owner-link" @click="closeMenu">Edit résumé</RouterLink>
           </li>
@@ -252,6 +257,13 @@ onBeforeUnmount(() => {
   border: none;
 }
 .btn-resume:hover { background: var(--accent-hover); }
+.btn-login {
+  margin-left: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--surface-border);
+}
+.btn-login:hover { color: var(--accent); border-color: var(--accent); }
 .btn-logout {
   margin-left: 6px;
   background: transparent;
