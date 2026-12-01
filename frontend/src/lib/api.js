@@ -239,19 +239,14 @@ export async function listEPortfolioFiles(id){
   return apiGet(`/api/e-portfolio/${id}/files`)
 }
 
+
 // Delete a specific evidence file by index and source ('bytea' or 'url')
 export async function deleteEPortfolioFile(id, index, source){
-  const url = `${API_URL}/api/e-portfolio/${id}/files/${index}?source=${encodeURIComponent(source)}`
-  const res = await fetch(url, { method:'DELETE', headers:{ ...authHeader() } })
-  if(!res.ok){
-    let msg = `Request failed (${res.status})`
-    try{ const data = await res.json(); msg = data?.error || msg }catch{}
-    throw new Error(msg)
-  }
-  return await res.json()
+  return apiDelete(`/api/e-portfolio/${id}/files/${index}?source=${encodeURIComponent(source)}`)
 }
 
-// E-Portfolio file upload (artefacts_evidence_files as hex) - supports multiple files
+// E-Portfolio file upload (artefacts_evidence_files) - supports multiple files.
+// NOTE: the backend REPLACES all stored files with the ones sent here.
 export async function uploadEPortfolioFiles(id, files){
   const form = new FormData()
   // Support both single file and array of files
@@ -259,22 +254,7 @@ export async function uploadEPortfolioFiles(id, files){
   fileArray.forEach(file => {
     form.append('files', file)
   })
-  const res = await fetch(`${API_URL}/api/e-portfolio/${id}/upload`,{
-    method:'POST',
-    headers:{ ...authHeader() },
-    body: form
-  })
-  if(!res.ok){
-    let msg = `Request failed (${res.status})`
-    try{
-      const data = await res.json()
-      msg = data?.error || msg
-    }catch{
-      try{ msg = await res.text() }catch{}
-    }
-    throw new Error(msg)
-  }
-  return await res.json()
+  return sendForm(`/api/e-portfolio/${id}/upload`, form)
 }
 
 // Backward compatibility: single file upload
@@ -282,68 +262,152 @@ export async function uploadEPortfolioFile(id, file){
   return uploadEPortfolioFiles(id, [file])
 }
 
-// Clear uploaded file
+// Clear uploaded file(s)
 export async function clearEPortfolioFile(id){
   const form = new FormData()
   form.append('clear','true')
-  const res = await fetch(`${API_URL}/api/e-portfolio/${id}/upload`,{
-    method:'POST',
-    headers:{ ...authHeader() },
-    body: form
-  })
-  if(!res.ok){
-    let msg = `Request failed (${res.status})`
-    try{
-      const data = await res.json()
-      msg = data?.error || msg
-    }catch{
-      try{ msg = await res.text() }catch{}
-    }
-    throw new Error(msg)
-  }
-  return await res.json()
+  return sendForm(`/api/e-portfolio/${id}/upload`, form)
 }
 
-// Education logo upload
+// Education logo upload (legacy endpoint used by the old Education page)
 export async function uploadEducationLogo(id, file){
   const form = new FormData()
   form.append('logo', file)
-  const res = await fetch(`${API_URL}/api/education/${id}/logo`,{
-    method:'POST',
-    headers:{ ...authHeader() },
-    body: form
-  })
-  if(!res.ok){
-    let msg = `Request failed (${res.status})`
-    try{
-      const data = await res.json()
-      msg = data?.error || msg
-    }catch{
-      try{ msg = await res.text() }catch{}
-    }
-    throw new Error(msg)
-  }
-  return await res.json()
+  return sendForm(`/api/education/${id}/logo`, form)
 }
 
 // Work logo upload
 export async function uploadWorkLogo(id, file){
   const form = new FormData()
   form.append('logo', file)
-  const res = await fetch(`${API_URL}/api/work/${id}/logo`,{
-    method:'POST',
-    headers:{ ...authHeader() },
-    body: form
-  })
-  if(!res.ok){
-    let msg = `Request failed (${res.status})`
-    try{
-      const data = await res.json()
-      msg = data?.error || msg
-    }catch{
-      try{ msg = await res.text() }catch{}
-    }
-    throw new Error(msg)
-  }
-  return await res.json()
+  return sendForm(`/api/work/${id}/logo`, form)
 }
+
+// ── Editor helpers (one-page portfolio editor modal) ─────────────────────────
+// All writes go through authedFetch (token refresh + SESSION_EXPIRED_MSG) and
+// throw an Error carrying the server's message on failure.
+
+// multipart/form-data request; tolerates an empty / non-JSON success body
+async function sendForm(path, form, method = 'POST'){
+  const res = await authedFetch(`${API_URL}${path}`, { method, body: form })
+  if(!res.ok) throw await failure(res)
+  try{ return await res.json() }catch{ return {} }
+}
+
+// Collections the editor can write: work | community | projects | e-portfolio | education | skills
+const EDITABLE = new Set(['work', 'community', 'projects', 'e-portfolio', 'education', 'skills'])
+function collectionPath(collection){
+  if(!EDITABLE.has(collection)) throw new Error(`Unknown collection "${collection}"`)
+  return `/api/${collection}`
+}
+
+// Save a new display order. items: [{ id, sort_order }, …]
+// PUT /api/order/<collection> → { updated: n }. A 409 means the sort_order migration hasn't run yet.
+export async function saveOrder(collection, items){
+  return apiPut(`/api/order/${encodeURIComponent(collection)}`, { items })
+}
+
+// Generic CRUD. createEntry resolves to the server response ({ data: [row], message });
+// the new row's id is at response.data[0].id (see newIdFrom).
+export async function createEntry(collection, payload){
+  return apiPost(collectionPath(collection), payload)
+}
+export async function updateEntry(collection, id, payload){
+  return apiPut(`${collectionPath(collection)}/${id}`, payload)
+}
+export async function deleteEntry(collection, id){
+  return apiDelete(`${collectionPath(collection)}/${id}`)
+}
+// Pull the created row's id out of a create response
+export function newIdFrom(response){
+  const d = response?.data
+  const row = Array.isArray(d) ? d[0] : d
+  return row?.id ?? response?.id ?? null
+}
+
+// Fetch one full row, including file blobs and logos (the public page strips/caches
+// those). e-portfolio has a per-item GET; the others only have list endpoints.
+export async function fetchEntry(collection, id){
+  const base = collectionPath(collection)
+  if(collection === 'e-portfolio') return fetchJson(`${base}/${id}`)
+  const rows = await fetchJson(base)
+  const row = Array.isArray(rows) ? rows.find((r) => String(r?.id) === String(id)) : null
+  if(!row) throw new Error('This entry could not be found. It may have been deleted.')
+  return row
+}
+
+// ── Files (projects, community, e-portfolio) ─────────────────────────────────
+// The stored column holds base64 strings (one string, or a list / JSON text of a list).
+const FILE_COLUMN = { projects: 'project_files', community: 'project_files', 'e-portfolio': 'artefacts_evidence_files' }
+export const FILE_MAX_BYTES = 10 * 1024 * 1024 // backend limit, per file
+
+// Raw stored file values (base64 / legacy "\x…" hex strings) for one row
+export async function listEntryFiles(collection, id){
+  if(!FILE_COLUMN[collection]) throw new Error(`"${collection}" has no files`)
+  const row = await fetchEntry(collection, id)
+  return row?.[FILE_COLUMN[collection]] ?? null
+}
+
+// Upload files. The backend REPLACES everything stored with exactly these files,
+// so to "add" files send the kept existing ones too.
+export async function uploadEntryFiles(collection, id, files){
+  const form = new FormData()
+  for(const f of (Array.isArray(files) ? files : [files])) form.append('files', f)
+  if(collection === 'e-portfolio') return sendForm(`/api/e-portfolio/${id}/upload`, form)
+  if(collection === 'projects' || collection === 'community') return sendForm(`/api/${collection}/${id}/files`, form)
+  throw new Error(`"${collection}" has no files`)
+}
+
+// Remove one stored file by index
+export async function deleteEntryFile(collection, id, index){
+  if(collection === 'e-portfolio') return deleteEPortfolioFile(id, index, 'bytea')
+  if(collection === 'projects' || collection === 'community') return apiDelete(`/api/${collection}/${id}/files/${index}`)
+  throw new Error(`"${collection}" has no files`)
+}
+
+// Remove every stored file. (projects/community have no "clear": delete index 0 `count` times.)
+export async function clearEntryFiles(collection, id, count = 1){
+  if(collection === 'e-portfolio') return clearEPortfolioFile(id)
+  let last = {}
+  for(let i = 0; i < Math.max(1, count); i++) last = await deleteEntryFile(collection, id, 0)
+  return last
+}
+
+// Named wrappers
+export const uploadProjectFiles = (id, files) => uploadEntryFiles('projects', id, files)
+export const deleteProjectFile = (id, index) => deleteEntryFile('projects', id, index)
+export const uploadCommunityFiles = (id, files) => uploadEntryFiles('community', id, files)
+export const deleteCommunityFile = (id, index) => deleteEntryFile('community', id, index)
+
+// ── Logos (work, education) ──────────────────────────────────────────────────
+export const LOGO_MAX_BYTES = 2 * 1024 * 1024 // backend limit
+
+export async function uploadEntryLogo(collection, id, file){
+  if(collection === 'work') return uploadWorkLogo(id, file)
+  if(collection === 'education'){
+    // No /api/education/<id>/logo route on the backend; PUT accepts multipart with organisation_logo.
+    const form = new FormData()
+    form.append('organisation_logo', file)
+    return sendForm(`/api/education/${id}`, form, 'PUT')
+  }
+  throw new Error(`"${collection}" has no logo`)
+}
+
+export async function clearEntryLogo(collection, id){
+  if(collection === 'work'){
+    const form = new FormData()
+    form.append('clear', 'true')
+    return sendForm(`/api/work/${id}/logo`, form)
+  }
+  if(collection === 'education'){
+    // The backend has no "clear" for education; an empty logo file stores an
+    // empty string, which every page treats as "no logo".
+    const form = new FormData()
+    form.append('organisation_logo', new Blob([], { type: 'image/png' }), 'empty.png')
+    return sendForm(`/api/education/${id}`, form, 'PUT')
+  }
+  throw new Error(`"${collection}" has no logo`)
+}
+export const clearWorkLogo = (id) => clearEntryLogo('work', id)
+export const uploadEducationLogoFile = (id, file) => uploadEntryLogo('education', id, file)
+export const clearEducationLogo = (id) => clearEntryLogo('education', id)

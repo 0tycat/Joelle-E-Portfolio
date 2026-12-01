@@ -53,21 +53,18 @@
           </a>
         </li>
 
-        <!-- Editor's Login (visitors) / owner-only tools (when signed in) -->
+        <!-- Editor's Login (visitors) / editor-mode badge + Logout (when signed in) -->
         <li v-if="!isAuthed" class="nav-item auth-item">
           <RouterLink to="/login" class="btn-nav btn-login" @click="closeMenu">
             <i class="fas fa-lock" aria-hidden="true"></i> Editor's Login
           </RouterLink>
         </li>
         <template v-else>
-          <li class="nav-item owner-item">
-            <RouterLink to="/resume" class="nav-link owner-link" @click="closeMenu">Edit résumé</RouterLink>
-          </li>
-          <li class="nav-item owner-item">
-            <RouterLink to="/projects" class="nav-link owner-link" @click="closeMenu">Edit projects</RouterLink>
-          </li>
-          <li class="nav-item owner-item">
-            <RouterLink to="/activities" class="nav-link owner-link" @click="closeMenu">Edit activities</RouterLink>
+          <!-- Non-interactive status: tells the owner the on-page edit buttons are active -->
+          <li class="nav-item editor-item">
+            <span class="editor-badge">
+              <i class="fas fa-pen" aria-hidden="true"></i> Editor mode
+            </span>
           </li>
           <li class="nav-item auth-item">
             <button class="btn-nav btn-logout" @click="logout">Logout</button>
@@ -235,7 +232,25 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   background: var(--accent);
 }
-.owner-link { font-size: .85rem; color: var(--muted); }
+/* "Editor mode" status pill (plain text, not a control) */
+.editor-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  padding: 5px 12px;
+  font-size: .8rem;
+  font-weight: 700;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  cursor: default;
+  user-select: none;
+}
+.editor-badge i { font-size: .72rem; }
 
 .btn-nav {
   display: inline-flex;
@@ -344,5 +359,6 @@ onBeforeUnmount(() => {
   .nav-link:focus-visible, .btn-nav:focus-visible { outline-offset: -3px; }
   .nav-link.active::after { left: 20px; right: auto; width: 24px; }
   .btn-nav { margin: 8px 20px 0; justify-content: center; width: calc(100% - 40px); }
+  .editor-badge { margin: 8px 20px 0; justify-content: center; width: calc(100% - 40px); }
 }
 </style>

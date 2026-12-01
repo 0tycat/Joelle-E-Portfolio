@@ -1,3 +1,8 @@
+<!--
+  UNPUBLISHED (2026-12-01): this old editor page is no longer routed or linked.
+  Editing now happens in pop-up modals on the one-page site (src/pages/Home.vue + src/components/editor/).
+  Kept only for reference — safe to delete during the redundant-files cleanup.
+-->
 <template>
   <div class="resume-container">
     <!-- Skip to Section Navigation -->

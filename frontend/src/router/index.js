@@ -2,18 +2,19 @@ import { createRouter, createWebHistory } from 'vue-router'
 import Home from '../pages/Home.vue'
 
 // Public site = one scrolling page at "/".
-// /resume, /projects and /activities stay as the full-detail pages where the
-// owner edits content (they are lazy-loaded so visitors don't download them).
+// Editing also happens there: when signed in, the owner edits, adds and
+// reorders entries through pop-up modals (src/components/editor/).
+// The old editor pages (Resume.vue, Projects.vue, EPortfolio.vue) are
+// unpublished: no longer routed, their URLs redirect to the matching section.
 const routes = [
   { path: '/', component: Home },
 
-  // Owner / deep-detail pages
-  { path: '/resume', component: () => import('../pages/Resume.vue') },
-  { path: '/projects', component: () => import('../pages/Projects.vue') },
-  { path: '/activities', component: () => import('../pages/EPortfolio.vue') },
   { path: '/login', component: () => import('../pages/Login.vue') },
 
-  // Old URLs → matching section of the one-pager (keeps previously shared links working)
+  // Old URLs → matching section of the one-pager (keeps previously shared links / bookmarks working)
+  { path: '/resume', redirect: { path: '/', hash: '#experience' } },
+  { path: '/projects', redirect: { path: '/', hash: '#projects' } },
+  { path: '/activities', redirect: { path: '/', hash: '#projects' } },
   { path: '/portfolio', redirect: '/' },
   { path: '/experience', redirect: { path: '/', hash: '#experience' } },
   { path: '/community', redirect: { path: '/', hash: '#experience' } },
