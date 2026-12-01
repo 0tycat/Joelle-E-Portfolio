@@ -57,7 +57,7 @@
                   :aria-required="f.required ? 'true' : undefined"
                   :aria-invalid="errors[f.key] ? 'true' : undefined"
                   :aria-describedby="describedBy(f)"
-                  :disabled="busy"
+                  :readonly="busy"
                   @keydown="f.bullets && onBulletKeydown($event)"
                   @focus="f.bullets && onBulletFocus(f)"
                   @blur="f.bullets && onBulletBlur(f)"
@@ -95,7 +95,7 @@
                   :aria-required="f.required ? 'true' : undefined"
                   :aria-invalid="errors[f.key] ? 'true' : undefined"
                   :aria-describedby="describedBy(f)"
-                  :disabled="busy"
+                  :readonly="busy"
                   autocomplete="off"
                   spellcheck="true"
                 />
@@ -173,7 +173,7 @@
                 <button
                   type="button"
                   class="ee-btn ee-btn-danger-solid"
-                  :disabled="deleting"
+                  :aria-disabled="deleting ? 'true' : undefined"
                   :aria-describedby="`${uid}-del-q`"
                   @click="doDelete"
                 >
@@ -195,7 +195,7 @@
               </button>
               <div class="ee-foot-actions">
                 <button type="button" class="ee-btn ee-btn-ghost" :disabled="busy" @click="requestClose">Cancel</button>
-                <button type="submit" :form="`${uid}-form`" class="ee-btn ee-btn-primary" :disabled="busy">
+                <button type="submit" :form="`${uid}-form`" class="ee-btn ee-btn-primary" :aria-disabled="busy ? 'true' : undefined">
                   <span v-if="saving" class="ee-spinner" aria-hidden="true"></span>
                   {{ saving ? (savingStep || 'Saving…') : 'Save' }}
                 </button>
@@ -210,6 +210,7 @@
 
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { COLLECTIONS } from '../../lib/editorSchemas.js'
 import {
   createEntry, updateEntry, deleteEntry, newIdFrom, fetchEntry,
@@ -347,11 +348,15 @@ function friendlyMessage(err){
 
 // ── Open / init ──────────────────────────────────────────────────────────────
 let loadToken = 0
+let initKey = ''
+function entryKey(){ return `${props.collection}:${props.item?.id ?? 'new'}` }
 
 function init(){
   const s = schema.value
   const item = props.item
   loadToken++
+  pendingReload = null
+  initKey = entryKey()
   originalRow = item ? { ...item } : null
   currentId.value = item?.id ?? null
 
@@ -388,15 +393,28 @@ function init(){
   if(currentId.value != null && (needsFiles || needsLogo)) loadFullRow({ files: needsFiles, logo: needsLogo })
 }
 
+let saveSeq = 0          // bumps on every save attempt
+let pendingReload = null // row load that finished during a save; re-run once it's done
+
 async function loadFullRow({ files, logo }){
   const token = ++loadToken
+  const seq = saveSeq
   const s = schema.value
   const id = currentId.value
+  let deferred = false
   if(files) filesLoading.value = true
   if(logo) logoLoading.value = true
   try{
     const row = await fetchEntry(s.apiCollection, id)
     if(token !== loadToken || !props.open) return
+    if(saving.value || seq !== saveSeq){
+      // A save ran meanwhile, so this row may be stale. Keep the loading state
+      // (adding files stays blocked) and fetch again once the save is over.
+      deferred = true
+      if(saving.value) pendingReload = { files, logo }
+      else loadFullRow({ files, logo })
+      return
+    }
     originalRow = { ...(originalRow || {}), ...row }
     if(files) storedFiles.value = parseStoredFiles(row?.[s.fileKey])
     if(s.logo && !logoFile.value && !logoRemoved.value) logoCurrent.value = logoSrc(row?.[s.logoKey])
@@ -412,7 +430,7 @@ async function loadFullRow({ files, logo }){
         'You can still edit the text; close and reopen this to manage files.'
     }
   }finally{
-    if(token === loadToken){
+    if(token === loadToken && !deferred){
       filesLoading.value = false
       logoLoading.value = false
     }
@@ -441,13 +459,13 @@ async function loadOptions(retry = false){
 
 // Loaded options, plus the current value if it isn't among them (so it isn't silently lost)
 function optionsFor(f){
-  const items = optionState[f.key]?.items || []
+  const items = (optionState[f.key]?.items || []).map((o) => ({ value: String(o.value), label: o.label }))
   const v = form[f.key]
-  if(v !== '' && v != null && !items.some((o) => String(o.value) === String(v))){
+  if(v !== '' && v != null && !optionState[f.key]?.loading && !items.some((o) => o.value === String(v))){
     const label = originalRow?.[`${f.key}_label`] || `Current (${v})`
     return [{ value: String(v), label }, ...items]
   }
-  return items.map((o) => ({ value: String(o.value), label: o.label }))
+  return items
 }
 
 // ── Validation ───────────────────────────────────────────────────────────────
@@ -504,7 +522,7 @@ function insertText(el, text, start, end){
 }
 
 function onBulletKeydown(e){
-  if(e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+  if(e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || busy.value) return
   const el = e.target
   const { selectionStart: start, selectionEnd: end, value } = el
   const lineStart = value.lastIndexOf('\n', start - 1) + 1
@@ -520,7 +538,7 @@ function onBulletKeydown(e){
 }
 
 function onBulletFocus(f){
-  if(!String(form[f.key] || '').trim()) form[f.key] = '• '
+  if(!busy.value && !String(form[f.key] || '').trim()) form[f.key] = '• '
 }
 function onBulletBlur(f){
   if(/^\s*•?\s*$/.test(String(form[f.key] || ''))) form[f.key] = ''
@@ -539,6 +557,7 @@ async function save(){
 
   const s = schema.value
   const api = s.apiCollection
+  saveSeq++
   saving.value = true
   savingStep.value = 'Saving…'
   let step = 'details'
@@ -620,6 +639,11 @@ async function save(){
   }finally{
     saving.value = false
     savingStep.value = ''
+    if(pendingReload){
+      const again = pendingReload
+      pendingReload = null
+      if(props.open && currentId.value != null) loadFullRow(again)
+    }
   }
 }
 
@@ -701,6 +725,8 @@ function focusables(){
 
 function onKeydown(e){
   if(!props.open) return
+  // The session-expiry warning (App.vue) sits on top: let it have the keyboard
+  if(document.querySelector('.session-modal-overlay')) return
   if(e.key === 'Escape' || e.key === 'Esc'){
     e.preventDefault()
     e.stopPropagation()
@@ -738,13 +764,31 @@ function setLocked(on){
   on ? lockScroll() : unlockScroll()
 }
 
+// Unsaved edits: ask before a reload / tab close, or before leaving the page in the app
+// (browser or Android Back, a link), not only on the editor's own close buttons.
+const LEAVE_MESSAGE = 'You have unsaved changes in the editor. Leave and discard them?'
+function onBeforeUnload(e){
+  if(props.open && isDirty.value){
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+onBeforeRouteLeave(() => {
+  if(props.open && isDirty.value && !window.confirm(LEAVE_MESSAGE)) return false
+})
+
 let opener = null
 async function onOpen(){
   opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
     ? document.activeElement : null
   init()
+  if(!schema.value){
+    console.warn(`[EntryEditor] unknown collection "${props.collection}"`)
+    return
+  }
   setLocked(true)
   document.addEventListener('keydown', onKeydown, true)
+  window.addEventListener('beforeunload', onBeforeUnload)
   await nextTick()
   focusFirst()
 }
@@ -753,6 +797,7 @@ function onClosed(){
   loadToken++
   setLocked(false)
   document.removeEventListener('keydown', onKeydown, true)
+  window.removeEventListener('beforeunload', onBeforeUnload)
   const el = opener
   opener = null
   if(el && el.isConnected){
@@ -766,8 +811,8 @@ watch(() => props.open, (now, before) => {
 }, { immediate: true })
 
 // Opening a different entry (or collection) without closing first
-watch(() => [props.collection, props.item?.id], async (now, before) => {
-  if(!props.open || !before || (now[0] === before[0] && now[1] === before[1])) return
+watch(() => [props.collection, props.item?.id], async () => {
+  if(!props.open || entryKey() === initKey) return
   init()
   await nextTick()
   focusFirst()
@@ -902,6 +947,7 @@ onBeforeUnmount(() => {
 .ee-input[aria-invalid="true"] { border-color: var(--danger-text); }
 .ee-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger-text) 18%, transparent); }
 .ee-input:disabled { opacity: .7; cursor: not-allowed; }
+.ee-input[readonly] { opacity: .8; cursor: progress; }
 .ee-textarea { resize: vertical; min-height: 96px; }
 .ee-input[type="date"] { min-width: 0; }
 .ee-input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .75; }
@@ -1014,14 +1060,14 @@ onBeforeUnmount(() => {
 }
 .ee-btn:disabled { opacity: .7; cursor: not-allowed; }
 .ee-btn-primary { background: var(--accent); color: var(--accent-contrast); min-width: 120px; }
-.ee-btn-primary:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
-.ee-btn-primary:disabled { cursor: progress; }
+.ee-btn-primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-hover); transform: translateY(-1px); }
+.ee-btn-primary:disabled, .ee-btn[aria-disabled="true"] { opacity: .75; cursor: progress; }
 .ee-btn-ghost { background: transparent; border-color: var(--surface-border); color: var(--text-primary); }
 .ee-btn-ghost:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .ee-btn-danger { background: transparent; color: var(--danger-text); padding-left: 14px; padding-right: 14px; }
 .ee-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-text) 12%, transparent); }
 .ee-btn-danger-solid { background: var(--danger-text); color: var(--bg-primary); }
-.ee-btn-danger-solid:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+.ee-btn-danger-solid:hover:not(:disabled):not([aria-disabled="true"]) { filter: brightness(1.08); transform: translateY(-1px); }
 
 .ee-spinner {
   width: 16px;

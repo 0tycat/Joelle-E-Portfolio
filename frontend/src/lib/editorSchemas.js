@@ -51,6 +51,8 @@ export const COLLECTIONS = {
     title: 'Activity',
     logo: false,
     files: true,
+    // Needs backend/migrations/2026-12-01_ordering.sql (renames the misspelt
+    // "artefects_evidence_files" column) before files show up here.
     fileKey: 'artefacts_evidence_files',
     displayName: (row) => row?.activity_name || 'Untitled activity',
     fields: [
@@ -73,6 +75,7 @@ export const COLLECTIONS = {
     singular: 'work experience',
     title: 'Work experience',
     logo: true,
+    // Column added by backend/migrations/2026-12-01_ordering.sql
     logoKey: 'organization_logo',
     files: false,
     displayName: (row) => [row?.role, row?.company_name].filter(Boolean).join(' at ') || 'Untitled role',

@@ -9,24 +9,24 @@
     <div class="logo-body">
       <p class="logo-status" :id="statusId" aria-live="polite">{{ statusText }}</p>
       <div class="logo-actions">
-        <button type="button" class="chip-btn" :disabled="disabled" @click="pick">
+        <button ref="pickBtnRef" type="button" class="chip-btn" :disabled="disabled" @click="pick">
           <i class="fas fa-upload" aria-hidden="true"></i>
           {{ shownSrc ? 'Replace image' : 'Choose image' }}
         </button>
         <button v-if="file" type="button" class="chip-btn" :disabled="disabled" @click="clearPicked">
           <i class="fas fa-rotate-left" aria-hidden="true"></i> Undo
         </button>
+        <!-- One button for Remove / Keep, so keyboard focus stays on it when it toggles -->
         <button
-          v-else-if="currentSrc && !removed"
+          v-else-if="removed || currentSrc"
           type="button"
-          class="chip-btn danger"
+          class="chip-btn"
+          :class="{ danger: !removed }"
           :disabled="disabled"
-          @click="emit('update:removed', true)"
+          @click="emit('update:removed', !removed)"
         >
-          <i class="fas fa-trash" aria-hidden="true"></i> Remove logo
-        </button>
-        <button v-else-if="removed" type="button" class="chip-btn" :disabled="disabled" @click="emit('update:removed', false)">
-          <i class="fas fa-rotate-left" aria-hidden="true"></i> Keep current logo
+          <i :class="removed ? 'fas fa-rotate-left' : 'fas fa-trash'" aria-hidden="true"></i>
+          {{ removed ? 'Keep current logo' : 'Remove logo' }}
         </button>
       </div>
       <p v-if="warning" class="logo-warning" role="alert">
@@ -46,7 +46,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { formatBytes } from './fileUtils.js'
 
 const props = defineProps({
@@ -61,6 +61,7 @@ const props = defineProps({
 const emit = defineEmits(['update:file', 'update:removed'])
 
 const inputRef = ref(null)
+const pickBtnRef = ref(null)
 const warning = ref('')
 const pickedUrl = ref('')
 
@@ -102,9 +103,12 @@ function onPick(e){
   if(props.removed) emit('update:removed', false)
 }
 
-function clearPicked(){
+async function clearPicked(){
   warning.value = ''
   emit('update:file', null)
+  // The Undo button goes away: keep keyboard focus in the same place
+  await nextTick()
+  pickBtnRef.value?.focus()
 }
 </script>
 

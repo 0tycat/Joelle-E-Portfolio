@@ -93,18 +93,58 @@
       <div class="section-head" v-reveal>
         <p class="section-kicker">02</p>
         <h2 id="projects-title">Projects</h2>
-        <RouterLink v-if="isAuthed" to="/projects" class="owner-edit"><i class="fas fa-pen" aria-hidden="true"></i> Edit projects</RouterLink>
+        <div v-if="isAuthed" class="editor-tools">
+          <button id="add-projects" type="button" class="ed-btn" @click="openEditor('projects')">
+            <i class="fas fa-plus" aria-hidden="true"></i> Add project
+          </button>
+          <button
+            v-if="projectCards.length > 1 || reorder.projects"
+            type="button"
+            class="ed-btn"
+            :class="{ 'is-active': reorder.projects }"
+            aria-controls="project-list"
+            @click="toggleReorder('projects')"
+          >
+            <i :class="reorder.projects ? 'fas fa-check' : 'fas fa-grip-vertical'" aria-hidden="true"></i>
+            {{ reorder.projects ? 'Done' : 'Reorder' }}
+          </button>
+        </div>
       </div>
 
+      <OrderPanel v-if="isAuthed || orderStatus.projects.state" :active="reorder.projects" :status="orderStatus.projects" />
       <SectionStatus :res="res.projects" :skeletons="2" />
-      <div v-if="projectCards.length" class="project-grid">
+      <div
+        v-if="projectCards.length"
+        id="project-list"
+        ref="projectGridEl"
+        class="project-grid"
+        :class="{ reordering: reorder.projects }"
+      >
         <article
           v-for="(p, i) in shownProjects"
           :key="p.id ?? i"
           class="project-card"
-          :class="{ featured: i === 0 && projectCards.length > 2 }"
+          :class="{ featured: i === 0 && projectCards.length > 2 && !reorder.projects, editable: isAuthed }"
+          :data-sort-key="p.sortKey"
+          :data-entry="`projects:${p.id}`"
           v-reveal
         >
+          <ReorderBar
+            v-if="reorder.projects"
+            :index="i"
+            :total="projectCards.length"
+            :name="p.project_name || 'project'"
+            :move-id="`projects:${p.sortKey}`"
+            @move="(d) => moveItem('projects', p.sortKey, d)"
+          />
+          <button
+            v-else-if="isAuthed"
+            type="button"
+            class="icon-btn edit-btn"
+            :aria-label="`Edit ${p.project_name || 'project'}`"
+            title="Edit"
+            @click="openEditor('projects', p.id)"
+          ><i class="fas fa-pen" aria-hidden="true"></i></button>
           <p class="card-kicker">{{ dateRange(p.start_date, p.end_date, false) }}</p>
           <h3>{{ p.project_name }}</h3>
           <RichText v-if="p.description" :text="p.description" class="card-body" />
@@ -113,7 +153,7 @@
             <li v-for="t in p.tags" :key="t">{{ t }}</li>
           </ul>
 
-          <details v-if="p.takeaways || (p.skills_applied && !p.tagsFromSkills)" class="more">
+          <details v-if="!reorder.projects && (p.takeaways || (p.skills_applied && !p.tagsFromSkills))" class="more">
             <summary>Read more</summary>
             <div v-if="p.skills_applied && !p.tagsFromSkills" class="more-block">
               <h4>Skills applied</h4>
@@ -125,7 +165,7 @@
             </div>
           </details>
 
-          <div v-if="isUrl(p.url) || isUrl(p.video_demo)" class="card-links">
+          <div v-if="!reorder.projects && (isUrl(p.url) || isUrl(p.video_demo))" class="card-links">
             <a v-if="isUrl(p.url)" :href="p.url" target="_blank" rel="noopener noreferrer">
               <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> View project
             </a>
@@ -136,7 +176,7 @@
         </article>
       </div>
       <button
-        v-if="projectCards.length > PROJECT_LIMIT"
+        v-if="projectCards.length > PROJECT_LIMIT && !reorder.projects"
         class="show-more"
         :aria-expanded="showAllProjects"
         @click="showAllProjects = !showAllProjects"
@@ -146,14 +186,63 @@
       </button>
       <p v-if="isEmpty(res.projects) && !activityCards.length" class="empty-note">New projects are on the way — check back soon.</p>
 
-      <!-- Case studies from the E-Portfolio activities (only rendered when there are any) -->
-      <template v-if="activityCards.length">
+      <!-- Case studies from the E-Portfolio activities (rendered when there are any, or for the editor so they can add one) -->
+      <template v-if="activityCards.length || isAuthed">
         <div class="sub-head" v-reveal>
           <h3 class="sub-title">Case studies &amp; highlights</h3>
-          <RouterLink v-if="isAuthed" to="/activities" class="owner-edit"><i class="fas fa-pen" aria-hidden="true"></i> Edit activities</RouterLink>
+          <div v-if="isAuthed" class="editor-tools">
+            <button id="add-activities" type="button" class="ed-btn" @click="openEditor('activities')">
+              <i class="fas fa-plus" aria-hidden="true"></i> Add case study
+            </button>
+            <button
+              v-if="activityCards.length > 1 || reorder.activities"
+              type="button"
+              class="ed-btn"
+              :class="{ 'is-active': reorder.activities }"
+              aria-controls="case-list"
+              @click="toggleReorder('activities')"
+            >
+              <i :class="reorder.activities ? 'fas fa-check' : 'fas fa-grip-vertical'" aria-hidden="true"></i>
+              {{ reorder.activities ? 'Done' : 'Reorder' }}
+            </button>
+          </div>
         </div>
-        <div class="case-grid">
-          <article v-for="a in activityCards" :key="a.id" class="case-card" v-reveal>
+        <OrderPanel v-if="isAuthed || orderStatus.activities.state" :active="reorder.activities" :status="orderStatus.activities" />
+        <p v-if="isAuthed && !activityCards.length && !res.activities.loading" class="empty-note">
+          No case studies yet. Use “Add case study” and it will appear here.
+        </p>
+        <div
+          v-if="activityCards.length"
+          id="case-list"
+          ref="caseGridEl"
+          class="case-grid"
+          :class="{ reordering: reorder.activities }"
+        >
+          <article
+            v-for="(a, i) in activityCards"
+            :key="a.id"
+            class="case-card"
+            :class="{ editable: isAuthed }"
+            :data-sort-key="a.sortKey"
+            :data-entry="`activities:${a.id}`"
+            v-reveal
+          >
+            <ReorderBar
+              v-if="reorder.activities"
+              :index="i"
+              :total="activityCards.length"
+              :name="a.activity_name || 'case study'"
+              :move-id="`activities:${a.sortKey}`"
+              @move="(d) => moveItem('activities', a.sortKey, d)"
+            />
+            <button
+              v-else-if="isAuthed"
+              type="button"
+              class="icon-btn edit-btn"
+              :aria-label="`Edit ${a.activity_name || 'case study'}`"
+              title="Edit"
+              @click="openEditor('activities', a.id)"
+            ><i class="fas fa-pen" aria-hidden="true"></i></button>
             <p class="card-kicker">
               <span v-if="a.activity_type" class="pill">{{ a.activity_type }}</span>
               {{ dateRange(a.start_date, a.finish_date) }}
@@ -161,13 +250,13 @@
             <h4 class="case-title">{{ a.activity_name }}</h4>
             <p v-if="a.organisation_module" class="case-org">{{ a.organisation_module }}</p>
             <RichText v-if="a.description" :text="a.description" class="card-body" />
-            <details v-if="a.what_i_did || a.skills_tools_acquired || a.takeaways" class="more">
+            <details v-if="!reorder.activities && (a.what_i_did || a.skills_tools_acquired || a.takeaways)" class="more">
               <summary>Read the case study</summary>
               <div v-if="a.what_i_did" class="more-block"><h5>What I did</h5><RichText :text="a.what_i_did" /></div>
               <div v-if="a.skills_tools_acquired" class="more-block"><h5>Skills &amp; tools</h5><RichText :text="a.skills_tools_acquired" /></div>
               <div v-if="a.takeaways" class="more-block"><h5>What I learned</h5><RichText :text="a.takeaways" /></div>
             </details>
-            <div v-if="a.links.length" class="card-links">
+            <div v-if="!reorder.activities && a.links.length" class="card-links">
               <a v-for="(l, li) in a.links" :key="`${li}-${l.url}`" :href="l.url" target="_blank" rel="noopener noreferrer">
                 <i class="fas fa-link" aria-hidden="true"></i> {{ l.label }}
               </a>
@@ -182,18 +271,65 @@
       <div class="section-head" v-reveal>
         <p class="section-kicker">03</p>
         <h2 id="experience-title">Experience</h2>
-        <RouterLink v-if="isAuthed" to="/resume" class="owner-edit"><i class="fas fa-pen" aria-hidden="true"></i> Edit work</RouterLink>
-        <RouterLink v-if="isAuthed" to="/projects" class="owner-edit"><i class="fas fa-pen" aria-hidden="true"></i> Edit community</RouterLink>
+        <div v-if="isAuthed" class="editor-tools">
+          <button id="add-work" type="button" class="ed-btn" @click="openEditor('work')">
+            <i class="fas fa-plus" aria-hidden="true"></i> Add work
+          </button>
+          <button id="add-community" type="button" class="ed-btn" @click="openEditor('community')">
+            <i class="fas fa-plus" aria-hidden="true"></i> Add community role
+          </button>
+          <button
+            v-if="timeline.length > 1 || reorder.timeline"
+            type="button"
+            class="ed-btn"
+            :class="{ 'is-active': reorder.timeline }"
+            aria-controls="experience-list"
+            @click="toggleReorder('timeline')"
+          >
+            <i :class="reorder.timeline ? 'fas fa-check' : 'fas fa-grip-vertical'" aria-hidden="true"></i>
+            {{ reorder.timeline ? 'Done' : 'Reorder' }}
+          </button>
+        </div>
       </div>
 
+      <OrderPanel v-if="isAuthed || orderStatus.timeline.state" :active="reorder.timeline" :status="orderStatus.timeline" />
       <SectionStatus :res="experienceStatus" :skeletons="2" />
-      <ol v-if="timeline.length" class="timeline">
-        <li v-for="item in shownTimeline" :key="item.key" class="timeline-item" v-reveal>
+      <ol
+        v-if="timeline.length"
+        id="experience-list"
+        ref="timelineEl"
+        class="timeline"
+        :class="{ reordering: reorder.timeline }"
+      >
+        <li
+          v-for="(item, i) in shownTimeline"
+          :key="item.key"
+          class="timeline-item"
+          :data-sort-key="item.sortKey"
+          :data-entry="`${item.api}:${item.id}`"
+          v-reveal
+        >
           <div class="timeline-marker" aria-hidden="true">
             <img v-if="item.logo" :src="item.logo" alt="" width="40" height="40" />
             <span v-else><i :class="item.kind === 'Work' ? 'fas fa-briefcase' : 'fas fa-hand-holding-heart'"></i></span>
           </div>
-          <div class="timeline-body">
+          <div class="timeline-body" :class="{ editable: isAuthed }">
+            <ReorderBar
+              v-if="reorder.timeline"
+              :index="i"
+              :total="timeline.length"
+              :name="item.title || item.org || 'experience'"
+              :move-id="`timeline:${item.sortKey}`"
+              @move="(d) => moveItem('timeline', item.sortKey, d)"
+            />
+            <button
+              v-else-if="isAuthed"
+              type="button"
+              class="icon-btn edit-btn"
+              :aria-label="`Edit ${item.title || item.org || 'experience'}`"
+              title="Edit"
+              @click="openEditor(item.api, item.id)"
+            ><i class="fas fa-pen" aria-hidden="true"></i></button>
             <p class="card-kicker">
               <time :datetime="item.start || undefined">{{ dateRange(item.start, item.end) }}</time>
               <span class="pill" :class="{ 'pill-alt': item.kind !== 'Work' }">{{ item.kind }}</span>
@@ -205,7 +341,7 @@
         </li>
       </ol>
       <button
-        v-if="timeline.length > TIMELINE_LIMIT"
+        v-if="timeline.length > TIMELINE_LIMIT && !reorder.timeline"
         class="show-more"
         :aria-expanded="showAllExperience"
         @click="showAllExperience = !showAllExperience"
@@ -221,7 +357,11 @@
       <div class="section-head" v-reveal>
         <p class="section-kicker">04</p>
         <h2 id="skills-title">Skills</h2>
-        <RouterLink v-if="isAuthed" to="/resume" class="owner-edit"><i class="fas fa-pen" aria-hidden="true"></i> Edit skills</RouterLink>
+        <div v-if="isAuthed" class="editor-tools">
+          <button id="add-skills" type="button" class="ed-btn" @click="openEditor('skills')">
+            <i class="fas fa-plus" aria-hidden="true"></i> Add skill
+          </button>
+        </div>
       </div>
 
       <SectionStatus :res="res.skills" :skeletons="1" />
@@ -229,24 +369,87 @@
         <div v-for="g in skillGroups" :key="g.name" class="skill-group" v-reveal>
           <h3>{{ g.name }}</h3>
           <ul class="chips">
-            <li v-for="s in g.items" :key="s.id ?? s.skill_name">{{ s.skill_name }}</li>
+            <li
+              v-for="s in g.items"
+              :key="s.id ?? s.skill_name"
+              :class="{ 'chip-editable': isAuthed && s.id != null }"
+              :data-entry="isAuthed ? `skills:${s.id}` : null"
+            >
+              <button
+                v-if="isAuthed && s.id != null"
+                type="button"
+                class="chip-btn"
+                :aria-label="`Edit skill ${s.skill_name}`"
+                @click="openEditor('skills', s.id)"
+              >{{ s.skill_name }} <i class="fas fa-pen" aria-hidden="true"></i></button>
+              <template v-else>{{ s.skill_name }}</template>
+            </li>
           </ul>
         </div>
       </div>
       <p v-if="!res.skills.loading && !res.skills.error && !skillGroups.length" class="empty-note">Skills are being updated — check back soon.</p>
 
       <div id="education" class="education">
-        <h3 class="sub-title" v-reveal>Education</h3>
+        <div class="sub-head" v-reveal>
+          <h3 class="sub-title">Education</h3>
+          <div v-if="isAuthed" class="editor-tools">
+            <button id="add-education" type="button" class="ed-btn" @click="openEditor('education')">
+              <i class="fas fa-plus" aria-hidden="true"></i> Add education
+            </button>
+            <button
+              v-if="educationCards.length > 1 || reorder.education"
+              type="button"
+              class="ed-btn"
+              :class="{ 'is-active': reorder.education }"
+              aria-controls="education-list"
+              @click="toggleReorder('education')"
+            >
+              <i :class="reorder.education ? 'fas fa-check' : 'fas fa-grip-vertical'" aria-hidden="true"></i>
+              {{ reorder.education ? 'Done' : 'Reorder' }}
+            </button>
+          </div>
+        </div>
+        <OrderPanel v-if="isAuthed || orderStatus.education.state" :active="reorder.education" :status="orderStatus.education" />
         <SectionStatus :res="res.education" :skeletons="1" />
-        <ul v-if="educationCards.length" class="edu-list">
-          <li v-for="e in educationCards" :key="e.id" class="edu-card" v-reveal>
+        <ul
+          v-if="educationCards.length"
+          id="education-list"
+          ref="eduListEl"
+          class="edu-list"
+          :class="{ reordering: reorder.education }"
+        >
+          <li
+            v-for="(e, i) in educationCards"
+            :key="e.id"
+            class="edu-card"
+            :class="{ editable: isAuthed }"
+            :data-sort-key="e.sortKey"
+            :data-entry="`education:${e.id}`"
+            v-reveal
+          >
+            <ReorderBar
+              v-if="reorder.education"
+              :index="i"
+              :total="educationCards.length"
+              :name="e.institute_name || 'education'"
+              :move-id="`education:${e.sortKey}`"
+              @move="(d) => moveItem('education', e.sortKey, d)"
+            />
             <img v-if="e.logo" :src="e.logo" :alt="`${e.institute_name} logo`" width="48" height="48" class="edu-logo" />
             <span v-else class="edu-logo edu-monogram" aria-hidden="true">{{ initialsOf(e.institute_name) }}</span>
-            <div>
+            <div class="edu-text">
               <h4>{{ e.institute_name }}</h4>
               <p class="edu-cert">{{ e.certification }}</p>
               <p class="card-kicker">{{ dateRange(e.start_date, e.finish_date) }}</p>
             </div>
+            <button
+              v-if="isAuthed && !reorder.education"
+              type="button"
+              class="icon-btn edit-btn edu-edit"
+              :aria-label="`Edit ${e.institute_name || 'education'}`"
+              title="Edit"
+              @click="openEditor('education', e.id)"
+            ><i class="fas fa-pen" aria-hidden="true"></i></button>
           </li>
         </ul>
         <p v-if="isEmpty(res.education)" class="empty-note">Education details are being updated — check back soon.</p>
@@ -275,11 +478,9 @@
 
     <footer class="site-footer">
       <p>© {{ year }} {{ profile.name }} · Built with Vue 3, Flask &amp; Supabase</p>
-      <p v-if="isAuthed" class="owner-bar">
-        Signed in as editor — manage content:
-        <RouterLink to="/resume">Work, education &amp; skills</RouterLink> ·
-        <RouterLink to="/projects">Projects &amp; community</RouterLink> ·
-        <RouterLink to="/activities">Activities</RouterLink>
+      <p v-if="isAuthed" class="owner-bar editor-note">
+        <i class="fas fa-pen" aria-hidden="true"></i>
+        Editor mode — use the Edit / Add buttons on each section, or Reorder to drag items.
       </p>
       <p v-else class="owner-bar">
         <RouterLink to="/login" class="editor-login"><i class="fas fa-lock" aria-hidden="true"></i> Editor's Login</RouterLink>
@@ -293,16 +494,31 @@
         Waking up the server (free hosting) — content can take up to a minute on the first visit.
       </div>
     </Transition>
+
+    <!-- Editor pop-up (editors only; lazy-loaded, so visitors never download it).
+         Stays mounted while open even if the session expires, so edits aren't lost. -->
+    <EntryEditor
+      v-if="isAuthed || editorOpen"
+      :open="editorOpen"
+      :collection="editorCollection"
+      :item="editorItem"
+      @close="editorOpen = false"
+      @saved="onEditorSaved"
+      @deleted="onEditorDeleted"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { profile } from '../content/profile.js'
-import { getCached } from '../lib/api.js'
+import { getCached, saveOrder } from '../lib/api.js'
 import { isAuthed } from '../lib/auth.js'
 import { activeSection, prefersReducedMotion, scrollToSection } from '../lib/scrollspy.js'
+
+// Editor pop-up: its own chunk, only fetched when an editor is signed in
+const EntryEditor = defineAsyncComponent(() => import('../components/editor/EntryEditor.vue'))
 
 const route = useRoute()
 const PROJECT_LIMIT = 4
@@ -348,6 +564,67 @@ const SectionStatus = {
       if(r.error && !r.data) return h('p', { class: 'load-error' }, r.error)
       return null
     }
+  }
+}
+
+// Editor only: reorder hint + a live region announcing "Saving order…" / "Order saved" / errors.
+// The live region is always rendered (while signed in) so screen readers pick up changes.
+const OrderPanel = {
+  props: { active: { type: Boolean, default: false }, status: { type: Object, required: true } },
+  setup(props){
+    return () => {
+      const s = props.status
+      return h('div', { class: 'order-panel' }, [
+        props.active
+          ? h('p', { class: 'reorder-hint' }, [
+              h('i', { class: 'fas fa-grip-vertical', 'aria-hidden': 'true' }),
+              ' Drag an item by its handle, or use the arrow buttons. Each change saves automatically.'
+            ])
+          : null,
+        h('p', {
+          class: ['order-status', s.state ? `is-${s.state}` : ''],
+          role: 'status',
+          'aria-live': 'polite'
+        }, s.state === 'error' ? [h('strong', null, 'Order not saved. '), s.text] : s.text)
+      ])
+    }
+  }
+}
+
+// Editor only, in reorder mode: drag handle (mouse/touch) + Move up / Move down (keyboard/screen readers)
+const ReorderBar = {
+  props: {
+    index: { type: Number, required: true },
+    total: { type: Number, required: true },
+    name: { type: String, default: 'item' },
+    moveId: { type: String, required: true }
+  },
+  emits: ['move'],
+  setup(props, { emit }){
+    return () => h('div', { class: 'reorder-bar' }, [
+      h('span', { class: 'drag-handle', title: 'Drag to reorder', 'aria-hidden': 'true' }, [
+        h('i', { class: 'fas fa-grip-vertical' })
+      ]),
+      h('span', { class: 'reorder-pos', 'aria-hidden': 'true' }, `${props.index + 1} / ${props.total}`),
+      h('button', {
+        type: 'button',
+        class: 'icon-btn',
+        disabled: props.index <= 0,
+        'aria-label': `Move ${props.name} up`,
+        title: 'Move up',
+        'data-move': `${props.moveId}:up`,
+        onClick: () => emit('move', -1)
+      }, [h('i', { class: 'fas fa-arrow-up', 'aria-hidden': 'true' })]),
+      h('button', {
+        type: 'button',
+        class: 'icon-btn',
+        disabled: props.index >= props.total - 1,
+        'aria-label': `Move ${props.name} down`,
+        title: 'Move down',
+        'data-move': `${props.moveId}:down`,
+        onClick: () => emit('move', 1)
+      }, [h('i', { class: 'fas fa-arrow-down', 'aria-hidden': 'true' })])
+    ])
   }
 }
 
@@ -409,6 +686,26 @@ function byRecency(startKey, endKey){
     if(ae !== be) return be.localeCompare(ae)
     return String(b[startKey] || '').localeCompare(String(a[startKey] || ''))
   }
+}
+
+// Editor-chosen order (sort_order) wins when any row in the list has one; rows without
+// one (e.g. entries added after the last reorder) come first in recency order, so a new
+// entry shows at the top until it is moved. With no sort_order anywhere, it's recency as before.
+function hasSortOrder(row){ return typeof row?.sort_order === 'number' && Number.isFinite(row.sort_order) }
+function orderRows(rows, recency){
+  const list = Array.isArray(rows) ? [...rows] : []
+  if(!list.some(hasSortOrder)) return list.sort(recency)
+  const ranked = list.filter(hasSortOrder).sort((a, b) => a.sort_order - b.sort_order)
+  const rest = list.filter((r) => !hasSortOrder(r)).sort(recency)
+  return rest.concat(ranked)
+}
+
+// Apply a local order (array of sortKeys) while a reorder is being saved, so nothing jumps
+function withOverride(list, keys){
+  if(!keys || !keys.length) return list
+  const pos = new Map(keys.map((k, i) => [k, i]))
+  const last = keys.length
+  return [...list].sort((a, b) => (pos.has(a.sortKey) ? pos.get(a.sortKey) : last) - (pos.has(b.sortKey) ? pos.get(b.sortKey) : last))
 }
 
 // ── Data (stale-while-revalidate, cold-start friendly) ───────────────────────
@@ -474,10 +771,17 @@ const showWaking = computed(() =>
   slowTimerFired.value && Object.values(res).some((r) => r.loading && !r.data)
 )
 
+// ── Reorder state (editor only; declared here because the view models read it) ──
+// List keys: projects | activities (case studies) | timeline (work + community) | education
+const ORDER_LISTS = ['projects', 'activities', 'timeline', 'education']
+const reorder = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, false])))
+const orderOverride = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, null])))
+const orderStatus = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, { state: '', text: '' }])))
+
 // ── View models ──────────────────────────────────────────────────────────────
-const projectCards = computed(() =>
-  [...(res.projects.data || [])]
-    .sort(byRecency('start_date', 'end_date'))
+// sortKey identifies an item inside its list; api is the collection used by /api/order
+const projectBase = computed(() =>
+  orderRows(res.projects.data, byRecency('start_date', 'end_date'))
     .map((p) => {
       let tags = splitTags(p.technologies)
       let tagsFromSkills = false
@@ -488,19 +792,21 @@ const projectCards = computed(() =>
           tagsFromSkills = true
         }
       }
-      return { ...p, tags, tagsFromSkills }
+      return { ...p, tags, tagsFromSkills, sortKey: String(p.id), api: 'projects' }
     })
 )
+const projectCards = computed(() => withOverride(projectBase.value, orderOverride.projects))
 const showAllProjects = ref(false)
 const shownProjects = computed(() =>
-  showAllProjects.value ? projectCards.value : projectCards.value.slice(0, PROJECT_LIMIT)
+  (showAllProjects.value || reorder.projects) ? projectCards.value : projectCards.value.slice(0, PROJECT_LIMIT)
 )
 
-const activityCards = computed(() =>
-  [...(res.activities.data || [])]
-    .sort(byRecency('start_date', 'finish_date'))
+const activityBase = computed(() =>
+  orderRows(res.activities.data, byRecency('start_date', 'finish_date'))
     .map((a) => ({
       ...a,
+      sortKey: String(a.id),
+      api: 'e-portfolio',
       // Pull URLs out of each line ("Slides: https://…" works too); text before the URL becomes the label
       links: (() => {
         const seen = new Set()
@@ -519,10 +825,16 @@ const activityCards = computed(() =>
       })()
     }))
 )
+const activityCards = computed(() => withOverride(activityBase.value, orderOverride.activities))
 
-const timeline = computed(() => {
+// Work + community share ONE sort_order sequence, so the merged timeline can be ordered freely
+const timelineBase = computed(() => {
   const work = (res.work.data || []).map((w) => ({
     key: `w-${w.id}`,
+    sortKey: `w-${w.id}`,
+    api: 'work',
+    id: w.id,
+    sort_order: w.sort_order,
     kind: 'Work',
     title: w.role || w.company_name,
     org: w.role ? w.company_name : '',
@@ -533,6 +845,10 @@ const timeline = computed(() => {
   }))
   const community = (res.community.data || []).map((c) => ({
     key: `c-${c.id}`,
+    sortKey: `c-${c.id}`,
+    api: 'community',
+    id: c.id,
+    sort_order: c.sort_order,
     kind: 'Leadership & community',
     title: c.role || c.programme_name,
     org: c.role ? c.programme_name : '',
@@ -541,11 +857,12 @@ const timeline = computed(() => {
     description: c.description,
     logo: ''
   }))
-  return [...work, ...community].sort(byRecency('start', 'end'))
+  return orderRows([...work, ...community], byRecency('start', 'end'))
 })
+const timeline = computed(() => withOverride(timelineBase.value, orderOverride.timeline))
 const showAllExperience = ref(false)
 const shownTimeline = computed(() =>
-  showAllExperience.value ? timeline.value : timeline.value.slice(0, TIMELINE_LIMIT)
+  (showAllExperience.value || reorder.timeline) ? timeline.value : timeline.value.slice(0, TIMELINE_LIMIT)
 )
 // Experience merges two endpoints — skeleton until both settle, note if either failed with nothing shown
 const experienceStatus = computed(() => {
@@ -590,11 +907,307 @@ const skillGroups = computed(() => {
     : arr.sort((a, b) => rankLabel(b.name) - rankLabel(a.name) || a.name.localeCompare(b.name))
 })
 
-const educationCards = computed(() =>
-  [...(res.education.data || [])]
-    .sort(byRecency('start_date', 'finish_date'))
-    .map((e) => ({ ...e, logo: logoSrc(e.organisation_logo) }))
+const educationBase = computed(() =>
+  orderRows(res.education.data, byRecency('start_date', 'finish_date'))
+    .map((e) => ({ ...e, logo: logoSrc(e.organisation_logo), sortKey: String(e.id), api: 'education' }))
 )
+const educationCards = computed(() => withOverride(educationBase.value, orderOverride.education))
+
+// ── Editor pop-up (EntryEditor) ──────────────────────────────────────────────
+const editorOpen = ref(false)
+const editorCollection = ref('projects')
+const editorItem = shallowRef(null)
+
+// Editor collection → the res keys to re-fetch, the section to fall back on, the "Add" button
+const EDITOR_SECTION = { projects: 'projects', activities: 'projects', work: 'experience', community: 'experience', skills: 'skills', education: 'education' }
+const ADD_BUTTON_ID = { projects: 'add-projects', activities: 'add-activities', work: 'add-work', community: 'add-community', skills: 'add-skills', education: 'add-education' }
+// Which reorderable lists show each collection
+const LISTS_FOR = { projects: ['projects'], activities: ['activities'], work: ['timeline'], community: ['timeline'], education: ['education'], skills: [] }
+
+// The editor needs the real API row (not a view model). Home's cached rows have file blobs
+// stripped; EntryEditor fetches the live row itself whenever it needs files or a logo.
+function openEditor(collection, id = null){
+  let row = null
+  if(id != null){
+    const found = (res[collection]?.data || []).find((r) => String(r?.id) === String(id))
+    if(!found) return
+    row = { ...found }
+  }
+  editorCollection.value = collection
+  editorItem.value = row
+  editorOpen.value = true
+}
+
+// Re-run `task` while keeping the edited item (or its section) where it was on screen
+function instantScrollBy(dy){
+  const root = document.documentElement
+  const prev = root.style.scrollBehavior
+  root.style.scrollBehavior = 'auto'
+  window.scrollTo(0, window.scrollY + dy)
+  root.style.scrollBehavior = prev
+}
+async function keepScroll(selectors, task){
+  let anchor = null
+  for(const sel of selectors){
+    const el = sel ? document.querySelector(sel) : null
+    if(el){ anchor = { sel, top: el.getBoundingClientRect().top }; break }
+  }
+  const startY = window.scrollY
+  try{
+    await task()
+  }finally{
+    await nextTick()
+    const el = anchor ? document.querySelector(anchor.sel) : null
+    // Only correct if nobody (the visitor, or the browser's own scroll anchoring) moved the page meanwhile
+    if(el && Math.abs(window.scrollY - startY) < 2){
+      const delta = el.getBoundingClientRect().top - anchor.top
+      if(Math.abs(delta) > 1) instantScrollBy(delta)
+    }
+  }
+}
+
+async function refreshAfterEdit(evt, removed){
+  editorOpen.value = false
+  const collection = evt?.collection || editorCollection.value
+  const id = evt?.id
+  const selectors = [
+    !removed && id != null ? `[data-entry="${collection}:${id}"]` : '',
+    `#${EDITOR_SECTION[collection] || 'top'}`
+  ]
+  if(!res[collection]) return
+  await keepScroll(selectors, () => load(collection))
+  // Fresh data now carries the saved order; drop any local order for the affected lists
+  for(const listKey of LISTS_FOR[collection] || []){
+    if(!orderSync[listKey].busy && !orderSync[listKey].queued) orderOverride[listKey] = null
+  }
+  // If the button that opened the editor is gone (e.g. the entry was deleted), focus the section's Add button
+  await nextTick()
+  const active = document.activeElement
+  if(!active || active === document.body){
+    document.getElementById(ADD_BUTTON_ID[collection])?.focus({ preventScroll: true })
+  }
+}
+function onEditorSaved(evt){ return refreshAfterEdit(evt, false) }
+function onEditorDeleted(evt){ return refreshAfterEdit(evt, true) }
+
+// ── Reorder mode (drag and drop with SortableJS, plus Move up / Move down) ───
+const projectGridEl = ref(null)
+const caseGridEl = ref(null)
+const timelineEl = ref(null)
+const eduListEl = ref(null)
+const LIST_EL = { projects: projectGridEl, activities: caseGridEl, timeline: timelineEl, education: eduListEl }
+
+function listItems(listKey){
+  if(listKey === 'projects') return projectCards.value
+  if(listKey === 'activities') return activityCards.value
+  if(listKey === 'timeline') return timeline.value
+  return educationCards.value
+}
+function baseItems(listKey){
+  if(listKey === 'projects') return projectBase.value
+  if(listKey === 'activities') return activityBase.value
+  if(listKey === 'timeline') return timelineBase.value
+  return educationBase.value
+}
+const currentKeys = (listKey) => listItems(listKey).map((x) => x.sortKey)
+function sameKeys(a, b){ return !!a && !!b && a.length === b.length && a.every((k, i) => k === b[i]) }
+function itemName(listKey, key){
+  const x = listItems(listKey).find((it) => it.sortKey === key)
+  if(!x) return 'item'
+  if(listKey === 'projects') return x.project_name || 'project'
+  if(listKey === 'activities') return x.activity_name || 'case study'
+  if(listKey === 'timeline') return x.title || x.org || 'experience'
+  return x.institute_name || 'education'
+}
+
+const statusTimers = {}
+function setOrderStatus(listKey, state, text){
+  clearTimeout(statusTimers[listKey])
+  orderStatus[listKey].state = state
+  orderStatus[listKey].text = text
+  if(state === 'saved'){
+    statusTimers[listKey] = setTimeout(() => {
+      if(orderStatus[listKey].state === 'saved'){ orderStatus[listKey].state = ''; orderStatus[listKey].text = '' }
+    }, 4000)
+  }
+}
+
+// Saves are serialised per list (latest order wins) so overlapping requests can't land out of order.
+// confirmed = the last order the server is known to have (what we revert to on failure).
+const orderSync = Object.fromEntries(ORDER_LISTS.map((k) => [k, { busy: false, queued: null, note: '', confirmed: null }]))
+
+function commitOrder(listKey, keys, note = ''){
+  const st = orderSync[listKey]
+  if(!st.busy) st.confirmed = currentKeys(listKey)
+  orderOverride[listKey] = keys // optimistic
+  st.queued = keys
+  st.note = note
+  if(st.busy) setOrderStatus(listKey, 'saving', `${note} Saving order…`.trim())
+  else flushOrder(listKey)
+}
+
+// sort_order = position in the whole list; the merged timeline is split into work + community
+async function saveKeys(listKey, keys){
+  const byKey = new Map(listItems(listKey).map((x) => [x.sortKey, x]))
+  const groups = {}
+  keys.forEach((k, i) => {
+    const x = byKey.get(k)
+    if(!x || x.id == null) return
+    if(!groups[x.api]) groups[x.api] = []
+    groups[x.api].push({ id: Number(x.id), sort_order: i })
+  })
+  for(const [api, items] of Object.entries(groups)){
+    await saveOrder(api, items)
+  }
+}
+
+// The server's message is shown as-is (e.g. the 409 "run the migration" text). Only the
+// generic network / missing-route cases get a hint, since they carry no message of their own.
+function orderErrorText(err){
+  const msg = String(err?.message || '').trim()
+  if(!msg) return 'Something went wrong. Please try again.'
+  if(/^Request failed \(404\)$/.test(msg) || /failed to fetch|networkerror|load failed/i.test(msg)){
+    return `${msg}. The server may still be waking up, or it doesn't have the ordering update yet. Try again in a minute.`
+  }
+  return msg
+}
+
+function reloadList(listKey){
+  const keys = listKey === 'timeline' ? ['work', 'community'] : [listKey]
+  return Promise.all(keys.map((k) => load(k)))
+}
+
+async function flushOrder(listKey){
+  const st = orderSync[listKey]
+  st.busy = true
+  try{
+    while(st.queued){
+      const keys = st.queued
+      st.queued = null
+      setOrderStatus(listKey, 'saving', `${st.note} Saving order…`.trim())
+      await saveKeys(listKey, keys)
+      st.confirmed = keys
+    }
+  }catch(err){
+    st.queued = null
+    st.busy = false
+    // Part of the order may already be saved (the timeline is two requests, and rows are
+    // written one by one), so show what the server actually has rather than assuming.
+    orderOverride[listKey] = null
+    setOrderStatus(listKey, 'error', orderErrorText(err))
+    await reloadList(listKey)
+    return
+  }
+  st.busy = false
+  setOrderStatus(listKey, 'saved', 'Order saved.')
+  await reloadList(listKey)
+  // Drop the local order once the fresh data shows the same thing (and no newer save started)
+  if(!st.busy && !st.queued && sameKeys(baseItems(listKey).map((x) => x.sortKey), orderOverride[listKey])){
+    orderOverride[listKey] = null
+  }
+}
+
+async function moveItem(listKey, key, delta){
+  const keys = currentKeys(listKey)
+  const from = keys.indexOf(key)
+  const to = from + delta
+  if(from < 0 || to < 0 || to >= keys.length) return
+  const next = keys.slice()
+  next.splice(from, 1)
+  next.splice(to, 0, key)
+  commitOrder(listKey, next, `Moved ${itemName(listKey, key)} to position ${to + 1} of ${next.length}.`)
+  // Vue may move the focused button's node; put focus back on it (or its twin if it's now disabled)
+  await nextTick()
+  const dir = delta < 0 ? 'up' : 'down'
+  const other = delta < 0 ? 'down' : 'up'
+  const btn =
+    document.querySelector(`[data-move="${listKey}:${key}:${dir}"]:not([disabled])`) ||
+    document.querySelector(`[data-move="${listKey}:${key}:${other}"]:not([disabled])`)
+  btn?.focus()
+}
+
+// SortableJS is loaded on demand the first time an editor enters reorder mode
+let SortableLib = null
+const sortables = {}
+
+function destroySortable(listKey){
+  const inst = sortables[listKey]
+  if(inst){
+    try{ inst.destroy() }catch{ /* already gone */ }
+    delete sortables[listKey]
+  }
+}
+
+function attachSortable(listKey){
+  destroySortable(listKey)
+  const el = LIST_EL[listKey].value
+  if(!el || !SortableLib || !reorder[listKey]) return
+  let dragNext = null
+  sortables[listKey] = SortableLib.create(el, {
+    handle: '.drag-handle',
+    draggable: '[data-sort-key]',
+    animation: prefersReducedMotion() ? 0 : 150,
+    ghostClass: 'sortable-ghost',
+    chosenClass: 'sortable-chosen',
+    dragClass: 'sortable-drag',
+    fallbackOnBody: true,
+    onStart(evt){ dragNext = evt.item.nextSibling },
+    onEnd(evt){
+      const { item, from } = evt
+      // Read the order Sortable produced, then undo its DOM move so Vue's virtual DOM
+      // stays in sync; Vue re-renders the new order from the reactive state below.
+      const keys = Array.from(from.children)
+        .map((c) => c.getAttribute('data-sort-key'))
+        .filter((k, i, arr) => k && arr.indexOf(k) === i)
+      from.insertBefore(item, dragNext && dragNext.parentNode === from ? dragNext : null)
+      dragNext = null
+      const key = item.getAttribute('data-sort-key')
+      if(evt.oldIndex === evt.newIndex || !key || sameKeys(keys, currentKeys(listKey))) return
+      commitOrder(listKey, keys, `Moved ${itemName(listKey, key)} to position ${keys.indexOf(key) + 1} of ${keys.length}.`)
+    }
+  })
+}
+
+async function toggleReorder(listKey){
+  if(reorder[listKey]){
+    reorder[listKey] = false
+    destroySortable(listKey)
+    return
+  }
+  reorder[listKey] = true
+  if(orderStatus[listKey].state === 'error') setOrderStatus(listKey, '', '')
+  if(!SortableLib){
+    try{
+      const mod = await import('sortablejs')
+      SortableLib = mod.default || mod.Sortable || mod
+    }catch(err){
+      console.warn('[portfolio] sortablejs failed to load:', err)
+      setOrderStatus(listKey, 'error', 'Drag and drop could not be loaded. Use the Move up / Move down buttons instead.')
+      return
+    }
+  }
+  await nextTick()
+  if(reorder[listKey]) attachSortable(listKey)
+}
+
+// If a list element is replaced (e.g. it re-renders after a reload), re-attach Sortable to the new one
+watch([projectGridEl, caseGridEl, timelineEl, eduListEl], () => {
+  for(const k of ORDER_LISTS){
+    const el = LIST_EL[k].value
+    if(!reorder[k] || !SortableLib) continue
+    if(!el) destroySortable(k)
+    else if(!sortables[k] || sortables[k].el !== el) attachSortable(k)
+  }
+}, { flush: 'post' })
+
+// Signed out (logout or expired session): leave reorder mode everywhere
+watch(isAuthed, (on) => {
+  if(on) return
+  for(const k of ORDER_LISTS){
+    reorder[k] = false
+    destroySortable(k)
+  }
+})
 
 // ── Scrolling, scroll-spy and reveal-on-scroll ───────────────────────────────
 function jump(id){
@@ -685,6 +1298,7 @@ onBeforeUnmount(() => {
   revealObserver = null
   window.removeEventListener('scroll', onScroll)
   if(markUserScrolled) USER_SCROLL_EVENTS.forEach((e) => window.removeEventListener(e, markUserScrolled))
+  ORDER_LISTS.forEach((k) => { destroySortable(k); clearTimeout(statusTimers[k]) })
   activeSection.value = ''
 })
 </script>
@@ -855,15 +1469,6 @@ onBeforeUnmount(() => {
   background: var(--surface-border);
   align-self: center;
   order: 5;
-}
-.owner-edit{
-  order: 6;
-  font-size: .85rem;
-  color: var(--accent);
-  text-decoration: none;
-  border: 1px dashed var(--accent);
-  border-radius: 999px;
-  padding: 2px 10px;
 }
 .sub-head{ display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 .sub-title{
@@ -1118,6 +1723,163 @@ onBeforeUnmount(() => {
 }
 .owner-bar .editor-login:hover{ color: var(--accent); text-decoration: underline; }
 
+.editor-note i{ color: var(--accent); margin-right: 4px; }
+
+/* ── Editor controls (signed-in editor only; visitors never see these) ── */
+.editor-tools{
+  order: 6;
+  align-self: center;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.ed-btn{
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: .85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background .2s ease, color .2s ease, border-color .2s ease;
+}
+.ed-btn:hover{ background: var(--accent-soft); }
+.ed-btn.is-active{ background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.ed-btn.is-active:hover{ background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* Round icon buttons: Edit (in the cards) and Move up / Move down (inside ReorderBar) */
+.icon-btn, .reorder-bar :deep(.icon-btn){
+  display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+  width: 36px; height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--surface-border);
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+  transition: background .2s ease, border-color .2s ease, opacity .2s ease;
+}
+.icon-btn:hover, .reorder-bar :deep(.icon-btn:hover){ border-color: var(--accent); background: var(--accent-soft); }
+.reorder-bar :deep(.icon-btn:disabled){
+  opacity: .4;
+  cursor: not-allowed;
+  border-color: var(--surface-border);
+  background: var(--surface);
+}
+
+.editable{ position: relative; }
+.edit-btn{ position: absolute; top: 12px; right: 12px; z-index: 2; }
+/* Keep the date line clear of the Edit button */
+.project-card.editable > .card-kicker,
+.case-card.editable > .card-kicker,
+.timeline-body.editable > .card-kicker{ padding-right: 44px; min-height: 24px; }
+.edu-edit{ position: static; margin-left: auto; }
+.edu-card.editable .edu-text{ flex: 1 1 auto; min-width: 0; }
+/* Subtle until hover/focus on devices that can hover; always fully visible on touch */
+@media (hover: hover){
+  .edit-btn{ opacity: .85; }
+  .editable:hover > .edit-btn,
+  .editable:focus-within > .edit-btn,
+  .edit-btn:focus-visible{ opacity: 1; }
+}
+
+/* Skill chips become buttons in editor mode */
+.chips li.chip-editable{ padding: 0; background: none; }
+.chip-btn{
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.chip-btn i{ font-size: .7rem; opacity: .75; }
+.chip-btn:hover{ border-style: solid; }
+.chip-btn:hover i{ opacity: 1; }
+
+/* Reorder hint + live status (OrderPanel is a render function: inner elements need :deep) */
+.order-panel :deep(.reorder-hint){
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-size: .9rem;
+}
+.order-panel :deep(.reorder-hint i){ color: var(--accent); }
+.order-panel :deep(.order-status){ margin: 0; font-size: .88rem; color: var(--muted); }
+.order-panel :deep(.order-status.is-saving),
+.order-panel :deep(.order-status.is-saved),
+.order-panel :deep(.order-status.is-error){ margin: 0 0 12px; }
+.order-panel :deep(.order-status.is-saved){ color: var(--accent); font-weight: 600; }
+.order-panel :deep(.order-status.is-error){ color: var(--danger-text); }
+
+/* Per-item bar in reorder mode: drag handle, position, Move up / Move down */
+.reorder-bar{
+  display: flex; align-items: center; gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--surface-border);
+}
+.reorder-bar :deep(.drag-handle){
+  display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+  width: 36px; height: 36px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.reorder-bar :deep(.reorder-pos){
+  margin-right: auto;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-body .reorder-bar{ margin-bottom: 8px; }
+.edu-list.reordering .edu-card{ flex-wrap: wrap; }
+.edu-card .reorder-bar{ flex: 1 1 100%; }
+
+/* While reordering: everything visible (no reveal hiding), no hover lift, themed drag states */
+.reordering .reveal{ opacity: 1; transform: none; transition: none; }
+.reordering .project-card:hover, .reordering .case-card:hover{ transform: none; }
+.reordering .sortable-ghost, .reordering .reveal.sortable-ghost{ opacity: .5; }
+.project-card.sortable-ghost,
+.case-card.sortable-ghost,
+.edu-card.sortable-ghost,
+.sortable-ghost .timeline-body{
+  border: 2px dashed var(--accent);
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+.project-card.sortable-chosen,
+.case-card.sortable-chosen,
+.edu-card.sortable-chosen,
+.sortable-chosen .timeline-body{
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow);
+}
+.sortable-drag{ opacity: .95; }
+.sortable-chosen :deep(.drag-handle){ cursor: grabbing; }
+
+@media (prefers-reduced-motion: reduce){
+  .ed-btn, .icon-btn, .reorder-bar :deep(.icon-btn){ transition: none; }
+}
+
 /* ── Loading skeletons ── */
 .skeletons{ display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 /* SectionStatus is a render-function component: only its root gets the scope id,
@@ -1161,6 +1923,7 @@ onBeforeUnmount(() => {
 @media print{
   .reveal{ opacity: 1 !important; transform: none !important; transition: none !important; }
   .waking-toast{ display: none; }
+  .editor-tools, .edit-btn, .reorder-bar, .order-panel, .chip-btn i{ display: none !important; }
 }
 
 /* ── Responsive ── */
@@ -1178,5 +1941,6 @@ onBeforeUnmount(() => {
   .timeline-item{ grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
   .timeline-marker{ width: 36px; height: 36px; font-size: .85rem; }
   .timeline-body{ padding: 16px; }
+  .section-head .editor-tools{ flex-basis: 100%; }
 }
 </style>

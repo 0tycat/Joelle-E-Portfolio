@@ -49,8 +49,9 @@ def require_auth(f):
             return jsonify({'error': 'Invalid token'}), 401
     return decorated_function
 
-# Ordering helper: rows with a numeric sort_order come first (ascending);
-# rows without one keep their existing relative order after them.
+# Ordering helper: rows without a sort_order (e.g. newly added entries) keep
+# their existing relative order and come first; rows with a numeric
+# sort_order follow, ascending.
 # Sorting happens in Python so reads keep working before the sort_order
 # column exists (see backend/migrations/2026-12-01_ordering.sql).
 def apply_sort_order(rows):
@@ -59,8 +60,8 @@ def apply_sort_order(rows):
     def sort_key(row):
         value = row.get('sort_order') if isinstance(row, dict) else None
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return (0, value)
-        return (1, 0)
+            return (1, value)
+        return (0, 0)
 
     return sorted(rows, key=sort_key)
 
@@ -1155,7 +1156,11 @@ def upload_e_portfolio_file(item_id):
                     public_url = public_url_resp.get('publicURL') if isinstance(public_url_resp, dict) else public_url_resp
                     public_urls.append(public_url)
 
-                link_payload = '\n'.join(public_urls)
+                # Append to the existing evidence links instead of replacing them
+                existing_resp = supabase.table('e_portfolio').select('artefacts_evidence_links_texts').eq('id', item_id).execute()
+                existing_rows = existing_resp.data or []
+                existing_links = ((existing_rows[0] or {}).get('artefacts_evidence_links_texts') if existing_rows else None) or ''
+                link_payload = '\n'.join([s for s in [existing_links.rstrip()] + public_urls if s])
                 link_update = supabase.table('e_portfolio').update({'artefacts_evidence_links_texts': link_payload}).eq('id', item_id).execute()
                 if getattr(link_update, 'error', None):
                     raise Exception(str(link_update.error))

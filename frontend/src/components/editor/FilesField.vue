@@ -1,5 +1,5 @@
 <template>
-  <div class="files-field">
+  <div ref="rootRef" class="files-field">
     <p v-if="loading" class="files-note" role="status">
       <span class="spinner" aria-hidden="true"></span> Loading attached files…
     </p>
@@ -34,27 +34,17 @@
         >
           <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>
         </button>
+        <!-- One button for Remove / Keep, so keyboard focus stays on it when it toggles -->
         <button
-          v-if="!isRemoved(f.index)"
-          type="button"
-          class="icon-btn danger"
-          :disabled="disabled"
-          :aria-label="`Remove ${f.name}`"
-          title="Remove"
-          @click="removeExisting(f)"
-        >
-          <i class="fas fa-trash" aria-hidden="true"></i>
-        </button>
-        <button
-          v-else
           type="button"
           class="icon-btn"
+          :class="{ danger: !isRemoved(f.index) }"
           :disabled="disabled"
-          :aria-label="`Keep ${f.name}`"
-          title="Keep"
-          @click="undoRemove(f.index)"
+          :aria-label="isRemoved(f.index) ? `Keep ${f.name}` : `Remove ${f.name}`"
+          :title="isRemoved(f.index) ? 'Keep' : 'Remove'"
+          @click="isRemoved(f.index) ? undoRemove(f) : removeExisting(f)"
         >
-          <i class="fas fa-rotate-left" aria-hidden="true"></i>
+          <i :class="isRemoved(f.index) ? 'fas fa-rotate-left' : 'fas fa-trash'" aria-hidden="true"></i>
         </button>
       </li>
 
@@ -72,6 +62,7 @@
           :disabled="disabled"
           :aria-label="`Don't upload ${file.name}`"
           title="Remove"
+          data-queued-remove
           @click="removeQueued(i)"
         >
           <i class="fas fa-xmark" aria-hidden="true"></i>
@@ -91,7 +82,7 @@
       <i class="fas fa-cloud-arrow-up drop-icon" aria-hidden="true"></i>
       <p class="drop-title">
         Drag files here or
-        <button type="button" class="link-btn" :disabled="blocked" @click="pick">browse your device</button>
+        <button ref="browseBtnRef" type="button" class="link-btn" :disabled="blocked" @click="pick">browse your device</button>
       </p>
       <p class="drop-hint">Images, PDFs or documents, up to {{ formatBytes(maxBytes) }} each.</p>
       <input
@@ -109,11 +100,12 @@
     <p v-if="warning" class="files-note is-error" role="alert">
       <i class="fas fa-circle-exclamation" aria-hidden="true"></i> {{ warning }}
     </p>
+    <p class="visually-hidden" aria-live="polite">{{ announcement }}</p>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { formatBytes, iconForFile } from './fileUtils.js'
 
 const props = defineProps({
@@ -130,7 +122,10 @@ const props = defineProps({
 const emit = defineEmits(['update:removed', 'update:queued', 'open'])
 
 const inputRef = ref(null)
+const rootRef = ref(null)
+const browseBtnRef = ref(null)
 const warning = ref('')
+const announcement = ref('') // read out by screen readers (polite live region)
 const dragDepth = ref(0)
 
 // Can't add files while the existing ones are unknown: the backend replaces them all on upload.
@@ -141,14 +136,27 @@ function isRemoved(index){ return props.removed.includes(index) }
 function removeExisting(f){
   if(!window.confirm(`Remove ${f.name}? It is deleted when you press Save.`)) return
   emit('update:removed', [...props.removed, f.index])
+  announcement.value = `${f.name} will be removed when you save.`
 }
-function undoRemove(index){
-  emit('update:removed', props.removed.filter((i) => i !== index))
+function undoRemove(f){
+  emit('update:removed', props.removed.filter((i) => i !== f.index))
+  announcement.value = `${f.name} will be kept.`
 }
-function removeQueued(i){
+async function removeQueued(i){
+  const name = props.queued[i]?.name || 'The file'
   const next = props.queued.slice()
   next.splice(i, 1)
   emit('update:queued', next)
+  announcement.value = `${name} won't be uploaded.`
+  // Its row is gone: move focus to the next (or previous) new file, else the last file's
+  // button, else "browse your device", instead of letting it drop to the page
+  await nextTick()
+  const root = rootRef.value
+  if(!root) return
+  const queuedBtns = root.querySelectorAll('[data-queued-remove]')
+  const rowBtns = root.querySelectorAll('.file-row .icon-btn:not(:disabled)')
+  const target = queuedBtns[i] || queuedBtns[i - 1] || rowBtns[rowBtns.length - 1] || browseBtnRef.value
+  target?.focus()
 }
 
 function addFiles(list){
