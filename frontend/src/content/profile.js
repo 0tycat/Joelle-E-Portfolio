@@ -23,13 +23,14 @@ export const profile = {
 
   // DRAFT one-line value statement — rewrite in your own words.
   // Formula: what you do + for whom / what kind of problems.
-  headline: 'I turn business problems into practical, people-centred tech solutions.',
+  headline: 'I turn business needs into working software, and I lead the teams that ship it.',
 
-  // 2–3 sentence intro (first person, specific). Updated from "third-year".
+  // 2–3 sentence intro (first person, specific). Built from your current résumé.
   summary:
-    'I am a final-year undergraduate pursuing a Bachelor of Science (Information Systems) at Singapore Management University. ' +
-    'I am an avid learner who is eager to take on new experiences and apply what I can do in different settings — ' +
-    'and I aspire to make impactful changes in people\'s lives.',
+    'I am a final-year Information Systems undergraduate at Singapore Management University. ' +
+    'As a Software Developer at Optimai, I built a leave management system for staff in Singapore, Malaysia and Myanmar on Microsoft Azure. ' +
+    'For my Final Year Project, I was Product Owner of a 6-person team that delivered a live e-commerce platform for The Circular Classroom. ' +
+    'I build quickly with AI coding agents like Claude Code, and outside class I train in kendo.',
 
   // TODO: e.g. 'Open to graduate roles in business analysis, product and data from mid-2027'
   availability: '',
@@ -61,19 +62,19 @@ export const profile = {
       title: 'Audacious',
       icon: 'fas fa-mountain',
       text: 'I am willing to take the step forward, even when it gets tough.',
-      example: ''
+      example: 'In kendo, I stepped up to compete at the 34th Lim Kwa Chwee Tournament and received the Best Fighting Spirit Award.'
     },
     {
       title: 'Adapt',
       icon: 'fas fa-shuffle',
       text: 'I adapt quickly, because adaptability is essential in a fast-moving, technology-driven industry.',
-      example: ''
+      example: 'At Optimai, I built one leave system that follows the different labour laws of Singapore, Malaysia and Myanmar, and integrated Azure email notifications, a cloud database and single sign-on.'
     },
     {
       title: 'Cooperation',
       icon: 'fas fa-people-group',
       text: 'I value cooperation and clear communication because they keep projects and activity planning on track.',
-      example: ''
+      example: 'As Product Owner for my Final Year Project, I led a 6-person team through 6 fortnightly SCRUM sprints, turning The Circular Classroom\'s needs into a prioritised backlog.'
     }
   ]
 }

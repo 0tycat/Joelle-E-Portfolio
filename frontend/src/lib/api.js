@@ -1,8 +1,55 @@
+import { tryRefreshToken, clearAuth } from './auth.js'
+
 const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
 function authHeader(){
   const token = localStorage.getItem('access_token')
   return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+// Seconds until the stored access token expires (JWT `exp`), or null if unknown.
+function tokenSecondsLeft(){
+  const token = localStorage.getItem('access_token')
+  if(!token) return null
+  try{
+    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const { exp } = JSON.parse(atob(b64))
+    return typeof exp === 'number' ? exp - Date.now() / 1000 : null
+  }catch{ return null }
+}
+
+// One shared refresh at a time, so parallel saves don't each burn the refresh token.
+let refreshing = null
+function refreshOnce(){
+  if(!refreshing) refreshing = tryRefreshToken().finally(() => { refreshing = null })
+  return refreshing
+}
+
+export const SESSION_EXPIRED_MSG = 'Your editor session has expired. Please log in again, then retry.'
+
+// fetch() for editor (write) requests. Supabase access tokens only last ~1 hour,
+// so: refresh just before expiry, and if the server still says 401, refresh and
+// retry once. If that fails, sign out so the UI stops pretending we're logged in.
+export async function authedFetch(url, opts = {}){
+  const left = tokenSecondsLeft()
+  if(left !== null && left < 60) await refreshOnce()
+
+  const send = () => fetch(url, { ...opts, headers: { ...(opts.headers || {}), ...authHeader() } })
+  let res = await send()
+  if(res.status === 401 && localStorage.getItem('refresh_token')){
+    if(await refreshOnce()) res = await send()
+  }
+  if(res.status === 401){
+    clearAuth()
+    throw new Error(SESSION_EXPIRED_MSG)
+  }
+  return res
+}
+
+async function failure(res){
+  let msg = `Request failed (${res.status})`
+  try{ const data = await res.json(); msg = data?.error || msg }catch{ /* keep default */ }
+  return new Error(msg)
 }
 
 export async function apiGet(path){
@@ -53,51 +100,48 @@ export function getCached(path, { transform = (d) => d, timeoutMs } = {}){
 }
 
 export async function apiPost(path, body){
-  const res = await fetch(`${API_URL}${path}`,{
+  const res = await authedFetch(`${API_URL}${path}`,{
     method:'POST',
-    headers:{ 'Content-Type':'application/json', ...authHeader() },
+    headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify(body)
   })
-  if(!res.ok) throw new Error('Request failed')
+  if(!res.ok) throw await failure(res)
   return await res.json()
 }
 
 export async function apiPostFormData(path, formData){
-  const res = await fetch(`${API_URL}${path}`,{
+  const res = await authedFetch(`${API_URL}${path}`,{
     method:'POST',
-    headers:{ ...authHeader() },
     body: formData
   })
-  if(!res.ok) throw new Error('Request failed')
+  if(!res.ok) throw await failure(res)
   return await res.json()
 }
 
 export async function apiPut(path, body){
-  const res = await fetch(`${API_URL}${path}`,{
+  const res = await authedFetch(`${API_URL}${path}`,{
     method:'PUT',
-    headers:{ 'Content-Type':'application/json', ...authHeader() },
+    headers:{ 'Content-Type':'application/json' },
     body: JSON.stringify(body)
   })
-  if(!res.ok) throw new Error('Request failed')
+  if(!res.ok) throw await failure(res)
   return await res.json()
 }
 
 export async function apiPutFormData(path, formData){
-  const res = await fetch(`${API_URL}${path}`,{
+  const res = await authedFetch(`${API_URL}${path}`,{
     method:'PUT',
-    headers:{ ...authHeader() },
     body: formData
   })
-  if(!res.ok) throw new Error('Request failed')
+  if(!res.ok) throw await failure(res)
   return await res.json()
 }
 
 export async function apiDelete(path){
-  const res = await fetch(`${API_URL}${path}`,{
-    method:'DELETE',
-    headers:{ ...authHeader() }
+  const res = await authedFetch(`${API_URL}${path}`,{
+    method:'DELETE'
   })
-  if(!res.ok) throw new Error('Request failed')
+  if(!res.ok) throw await failure(res)
   return await res.json()
 }
 
