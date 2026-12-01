@@ -49,6 +49,22 @@ def require_auth(f):
             return jsonify({'error': 'Invalid token'}), 401
     return decorated_function
 
+# Ordering helper: rows without a sort_order (e.g. newly added entries) keep
+# their existing relative order and come first; rows with a numeric
+# sort_order follow, ascending.
+# Sorting happens in Python so reads keep working before the sort_order
+# column exists (see backend/migrations/2026-12-01_ordering.sql).
+def apply_sort_order(rows):
+    rows = rows or []
+
+    def sort_key(row):
+        value = row.get('sort_order') if isinstance(row, dict) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return (1, value)
+        return (0, 0)
+
+    return sorted(rows, key=sort_key)
+
 # Auth Login endpoint
 @app.route('/api/auth/login', methods=['POST', 'OPTIONS'])
 def login():
@@ -160,7 +176,7 @@ def get_skills():
             # If mapping fails, return skills without labels
             pass
 
-        return jsonify(skills), 200
+        return jsonify(apply_sort_order(skills)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -225,7 +241,7 @@ def delete_skill(skill_id):
 def get_education():
     try:
         response = supabase.table('education').select('*').order('start_date', desc=True).execute()
-        return jsonify(response.data), 200
+        return jsonify(apply_sort_order(response.data)), 200
     except Exception as e:
         print(f"GET education error: {str(e)}")
         import traceback
@@ -334,7 +350,7 @@ def delete_education(edu_id):
 def get_work():
     try:
         response = supabase.table('work_experience').select('*').order('start_date', desc=True).execute()
-        return jsonify(response.data), 200
+        return jsonify(apply_sort_order(response.data)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -499,7 +515,7 @@ def get_work_logo(work_id):
 def get_community():
     try:
         response = supabase.table('community_service').select('*').execute()
-        return jsonify(response.data), 200
+        return jsonify(apply_sort_order(response.data)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -511,8 +527,12 @@ def create_community():
         return '', 204
     try:
         data = request.get_json()
+        # Column is programme_name; accept legacy "organization" as an alias.
+        programme_name = data.get('programme_name')
+        if programme_name is None:
+            programme_name = data.get('organization')
         new_item = {
-            'organization': data.get('organization'),
+            'programme_name': programme_name,
             'role': data.get('role'),
             'start_date': (None if data.get('start_date') == '' else data.get('start_date')),
             'end_date': (None if data.get('end_date') == '' else data.get('end_date')),
@@ -533,12 +553,15 @@ def update_community(comm_id):
     try:
         data = request.get_json()
         update_data = {}
-        for key in ['organization', 'role', 'start_date', 'end_date', 'description']:
+        for key in ['programme_name', 'role', 'start_date', 'end_date', 'description']:
             if key in data:
                 value = data[key]
                 if key in ['start_date', 'end_date'] and value == '':
                     value = None
                 update_data[key] = value
+        # Legacy alias: "organization" maps to the programme_name column.
+        if 'programme_name' not in update_data and 'organization' in data:
+            update_data['programme_name'] = data['organization']
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
         response = supabase.table('community_service').update(update_data).eq('id', comm_id).execute()
@@ -677,7 +700,7 @@ def delete_community_file(comm_id, file_index):
 def get_projects():
     try:
         response = supabase.table('other_information').select('*').execute()
-        return jsonify(response.data), 200
+        return jsonify(apply_sort_order(response.data)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -859,7 +882,7 @@ def delete_project_file(proj_id, file_index):
 def get_e_portfolio():
     try:
         response = supabase.table('e_portfolio').select('*').execute()
-        return jsonify(response.data), 200
+        return jsonify(apply_sort_order(response.data)), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -1133,7 +1156,11 @@ def upload_e_portfolio_file(item_id):
                     public_url = public_url_resp.get('publicURL') if isinstance(public_url_resp, dict) else public_url_resp
                     public_urls.append(public_url)
 
-                link_payload = '\n'.join(public_urls)
+                # Append to the existing evidence links instead of replacing them
+                existing_resp = supabase.table('e_portfolio').select('artefacts_evidence_links_texts').eq('id', item_id).execute()
+                existing_rows = existing_resp.data or []
+                existing_links = ((existing_rows[0] or {}).get('artefacts_evidence_links_texts') if existing_rows else None) or ''
+                link_payload = '\n'.join([s for s in [existing_links.rstrip()] + public_urls if s])
                 link_update = supabase.table('e_portfolio').update({'artefacts_evidence_links_texts': link_payload}).eq('id', item_id).execute()
                 if getattr(link_update, 'error', None):
                     raise Exception(str(link_update.error))
@@ -1245,6 +1272,77 @@ def get_prof_levels():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+# Collection name (as used in API paths) -> Supabase table
+ORDER_TABLES = {
+    'work': 'work_experience',
+    'community': 'community_service',
+    'projects': 'other_information',
+    'e-portfolio': 'e_portfolio',
+    'education': 'education',
+    'skills': 'skills'
+}
+ORDER_MAX_ITEMS = 500
+ORDER_MIGRATION_MESSAGE = (
+    "Ordering isn't set up yet: run backend/migrations/2026-12-01_ordering.sql "
+    "in the Supabase SQL editor."
+)
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+def _is_missing_sort_order_column(error):
+    code = str(getattr(error, 'code', '') or '')
+    message = str(getattr(error, 'message', '') or '') + ' ' + str(error)
+    if code in ('42703', 'PGRST204'):
+        return True
+    lowered = message.lower()
+    return 'sort_order' in lowered and (
+        'does not exist' in lowered or 'schema cache' in lowered or 'column' in lowered
+    )
+
+# Save display order for a collection (editor drag-and-drop)
+@app.route('/api/order/<collection>', methods=['PUT', 'OPTIONS'])
+@require_auth
+def update_order(collection):
+    if request.method == 'OPTIONS':
+        return '', 204
+    table = ORDER_TABLES.get(collection)
+    if not table:
+        return jsonify({'error': f'Unknown collection: {collection}'}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get('items'), list):
+        return jsonify({'error': 'Body must be {"items": [{"id": <int>, "sort_order": <int>}, ...]}'}), 400
+    items = data['items']
+    if len(items) > ORDER_MAX_ITEMS:
+        return jsonify({'error': f'Too many items (max {ORDER_MAX_ITEMS})'}), 400
+
+    seen_ids = set()
+    for item in items:
+        if not isinstance(item, dict):
+            return jsonify({'error': 'Each item must be an object with id and sort_order'}), 400
+        item_id = item.get('id')
+        sort_order = item.get('sort_order')
+        if not _is_int(item_id) or not _is_int(sort_order):
+            return jsonify({'error': 'Each item needs an integer id and an integer sort_order'}), 400
+        if not (-2147483648 <= sort_order <= 2147483647):
+            return jsonify({'error': 'sort_order is out of range'}), 400
+        if item_id in seen_ids:
+            return jsonify({'error': f'Duplicate id: {item_id}'}), 400
+        seen_ids.add(item_id)
+
+    updated = 0
+    try:
+        for item in items:
+            response = supabase.table(table).update({'sort_order': item['sort_order']}).eq('id', item['id']).execute()
+            if response.data:
+                updated += 1
+        return jsonify({'updated': updated}), 200
+    except Exception as e:
+        if _is_missing_sort_order_column(e):
+            return jsonify({'error': ORDER_MIGRATION_MESSAGE}), 409
+        return jsonify({'error': str(e)}), 500
+
 # Get all portfolio data at once
 @app.route('/api/portfolio', methods=['GET'])
 def get_portfolio():
@@ -1281,11 +1379,11 @@ def get_portfolio():
             pass
 
         return jsonify({
-            'skills': skills_data,
-            'education': education.data,
-            'work': work.data,
-            'community': community.data,
-            'projects': projects.data
+            'skills': apply_sort_order(skills_data),
+            'education': apply_sort_order(education.data),
+            'work': apply_sort_order(work.data),
+            'community': apply_sort_order(community.data),
+            'projects': apply_sort_order(projects.data)
         }), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
