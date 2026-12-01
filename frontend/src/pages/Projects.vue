@@ -143,7 +143,7 @@
           <button class="btn secondary" @click="closeAddModule"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="errorModule" style="color:#fca5a5">{{ errorModule }}</p>
+      <p v-if="errorModule" style="color:var(--danger-text)">{{ errorModule }}</p>
     </Modal>
 
     <!-- Edit Academic Modal -->
@@ -192,7 +192,7 @@
           <button class="btn secondary" @click="closeEditModule"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="errorModule" style="color:#fca5a5">{{ errorModule }}</p>
+      <p v-if="errorModule" style="color:var(--danger-text)">{{ errorModule }}</p>
     </Modal>
 
     <!-- Add Community Modal -->
@@ -230,7 +230,7 @@
           <button class="btn secondary" @click="closeAddCommunity"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="errorCommunity" style="color:#fca5a5">{{ errorCommunity }}</p>
+      <p v-if="errorCommunity" style="color:var(--danger-text)">{{ errorCommunity }}</p>
     </Modal>
 
     <!-- Edit Community Modal -->
@@ -278,7 +278,7 @@
           <button class="btn secondary" @click="closeEditCommunity"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="errorCommunity" style="color:#fca5a5">{{ errorCommunity }}</p>
+      <p v-if="errorCommunity" style="color:var(--danger-text)">{{ errorCommunity }}</p>
     </Modal>
 
     <!-- Confirm Delete Modal -->
@@ -370,7 +370,7 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
-import { apiGet, postProject, deleteProject, putProject, postCommunity, putCommunity, deleteCommunity } from '../lib/api.js'
+import { apiGet, postProject, deleteProject, putProject, postCommunity, putCommunity, deleteCommunity , authedFetch } from '../lib/api.js'
 import { isAuthed as authIsAuthed } from '../lib/auth.js'
 import Modal from '../components/Modal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
@@ -454,7 +454,7 @@ async function addCommunity(){
       newCommunityFiles.value.forEach(file => {
         formData.append('files', file)
       })
-      await fetch(`${API_URL}/api/community/${communityId}/files`, {
+      await authedFetch(`${API_URL}/api/community/${communityId}/files`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` },
         body: formData
@@ -465,7 +465,7 @@ async function addCommunity(){
     newCommunityFiles.value = []
     await loadAll()
     showAddCommunity.value = false
-  }catch(e){ errorCommunity.value = 'Add failed' }
+  }catch(e){ errorCommunity.value = 'Add failed: ' + (e?.message || 'unknown error') }
 }
 
 function startEditCommunity(c){
@@ -496,7 +496,7 @@ async function performEditCommunity(){
     
     // Remove files marked for deletion
     for (const index of editCommunityFilesToRemove.value) {
-      await fetch(`${API_URL}/api/community/${editTargetCommunityId}/files/${index}`, {
+      await authedFetch(`${API_URL}/api/community/${editTargetCommunityId}/files/${index}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` }
       })
@@ -508,7 +508,7 @@ async function performEditCommunity(){
       editCommunityFiles.value.forEach(file => {
         formData.append('files', file)
       })
-      await fetch(`${API_URL}/api/community/${editTargetCommunityId}/files`, {
+      await authedFetch(`${API_URL}/api/community/${editTargetCommunityId}/files`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` },
         body: formData
@@ -517,7 +517,7 @@ async function performEditCommunity(){
     
     closeEditCommunity()
     await loadAll()
-  }catch(e){ errorCommunity.value = 'Update failed' }
+  }catch(e){ errorCommunity.value = 'Update failed: ' + (e?.message || 'unknown error') }
 }
 
 function askRemoveCommunity(c){
@@ -540,7 +540,7 @@ async function addModule(){
       newModuleFiles.value.forEach(file => {
         formData.append('files', file)
       })
-      await fetch(`${API_URL}/api/projects/${projectId}/files`, {
+      await authedFetch(`${API_URL}/api/projects/${projectId}/files`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` },
         body: formData
@@ -551,7 +551,7 @@ async function addModule(){
     newModuleFiles.value = []
     await loadAll()
     showAddModule.value = false
-  }catch(e){ errorModule.value = 'Add failed' }
+  }catch(e){ errorModule.value = 'Add failed: ' + (e?.message || 'unknown error') }
 }
 
 function startEditModule(p){
@@ -590,7 +590,7 @@ async function performEditModule(){
     
     // Remove files marked for deletion
     for (const index of editModuleFilesToRemove.value) {
-      await fetch(`${API_URL}/api/projects/${editTargetModuleId}/files/${index}`, {
+      await authedFetch(`${API_URL}/api/projects/${editTargetModuleId}/files/${index}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` }
       })
@@ -602,7 +602,7 @@ async function performEditModule(){
       editModuleFiles.value.forEach(file => {
         formData.append('files', file)
       })
-      await fetch(`${API_URL}/api/projects/${editTargetModuleId}/files`, {
+      await authedFetch(`${API_URL}/api/projects/${editTargetModuleId}/files`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${localStorage.getItem('access_token')}` },
         body: formData
@@ -611,7 +611,7 @@ async function performEditModule(){
     
     closeEditModule()
     await loadAll()
-  }catch(err){ errorModule.value = 'Update failed' }
+  }catch(err){ errorModule.value = 'Update failed: ' + (err?.message || 'unknown error') }
 }
 
 function askRemoveModule(p){

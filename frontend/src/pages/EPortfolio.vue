@@ -76,7 +76,7 @@
 
       <div v-if="loading">Loading...</div>
       <div v-else>
-        <p v-if="error" style="color:#fca5a5">{{ error }}</p>
+        <p v-if="error" style="color:var(--danger-text)">{{ error }}</p>
         <div v-else>
           <div v-if="items.length===0" class="card">No activities yet.</div>
           <div v-for="item in items" :key="item.id" class="card">
@@ -142,7 +142,7 @@
           <button class="btn secondary" @click="closeAdd"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="error" style="color:#fca5a5; margin-top:8px">{{ error }}</p>
+      <p v-if="error" style="color:var(--danger-text); margin-top:8px">{{ error }}</p>
     </Modal>
 
     <!-- Edit Modal -->
@@ -165,7 +165,7 @@
           <button class="btn secondary" @click="closeEdit"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="error" style="color:#fca5a5; margin-top:8px">{{ error }}</p>
+      <p v-if="error" style="color:var(--danger-text); margin-top:8px">{{ error }}</p>
     </Modal>
 
     <!-- Confirm Delete Modal -->
@@ -315,7 +315,7 @@ async function performDelete(){
     await deleteEPortfolio(deleteTargetId)
     closeConfirm()
     await refresh()
-  }catch(err){ error.value = 'Delete failed' }
+  }catch(err){ error.value = 'Delete failed: ' + (err?.message || 'unknown error') }
 }
 
 // File dropzone handlers removed
