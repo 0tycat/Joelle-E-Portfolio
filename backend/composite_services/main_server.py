@@ -1,4 +1,4 @@
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, g
 from flask_cors import CORS
 from supabase import create_client, Client
 from functools import wraps
@@ -64,6 +64,75 @@ def apply_sort_order(rows):
         return (0, 0)
 
     return sorted(rows, key=sort_key)
+
+# Archiving: rows with archived = true stay in the database and are still sent
+# to a signed-in editor, but never to the public site.
+# Checked in Python (row.get('archived') is True) so reads keep working before
+# the column exists (see backend/migrations/2026-12-02_archive.sql): no column
+# simply means nothing is archived.
+ARCHIVE_MIGRATION_MESSAGE = (
+    "Archiving isn't set up yet: run backend/migrations/2026-12-02_archive.sql "
+    "in the Supabase SQL editor."
+)
+
+def is_archived(row):
+    return isinstance(row, dict) and row.get('archived') is True
+
+def request_is_editor():
+    """True if this request carries a valid editor token (checked like require_auth).
+
+    Never raises and never errors the request: a missing, malformed or expired
+    token just means "public", so public pages still load for visitors and for
+    an editor whose session ran out. The answer is remembered for the request.
+    """
+    cached = g.get('is_editor')
+    if cached is not None:
+        return cached
+    result = False
+    auth_header = request.headers.get('Authorization', '')
+    if auth_header.startswith('Bearer '):
+        token = auth_header[len('Bearer '):].strip()
+        if token:
+            try:
+                user = supabase_anon.auth.get_user(token)
+                result = bool(getattr(user, 'user', None))
+            except Exception:
+                result = False
+    g.is_editor = result
+    return result
+
+def visible_rows(rows):
+    """Drop archived rows unless the request is from the editor.
+
+    The token is only checked when there is something to hide, so ordinary
+    page loads (and everything before the migration) cost no extra auth call.
+    """
+    rows = rows or []
+    if not any(is_archived(row) for row in rows):
+        return rows
+    if request_is_editor():
+        return rows
+    return [row for row in rows if not is_archived(row)]
+
+def hidden_from_public(row):
+    """True when a single row must look like a 404 to this request."""
+    return is_archived(row) and not request_is_editor()
+
+def read_archived_flag(data, update_data):
+    """Copy "archived" from a PUT body into update_data. Returns an error message or None."""
+    if not isinstance(data, dict) or 'archived' not in data:
+        return None
+    value = data.get('archived')
+    if not isinstance(value, bool):
+        return '"archived" must be true or false'
+    update_data['archived'] = value
+    return None
+
+def _archive_column_missing(error):
+    lowered = str(error).lower()
+    return 'archived' in lowered and (
+        'does not exist' in lowered or 'schema cache' in lowered or 'column' in lowered
+    )
 
 # Auth Login endpoint
 @app.route('/api/auth/login', methods=['POST', 'OPTIONS'])
@@ -176,7 +245,7 @@ def get_skills():
             # If mapping fails, return skills without labels
             pass
 
-        return jsonify(apply_sort_order(skills)), 200
+        return jsonify(apply_sort_order(visible_rows(skills))), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -213,6 +282,9 @@ def update_skill(skill_id):
         for key in ['skill_name', 'proficiency', 'category']:
             if key in data:
                 update_data[key] = data[key]
+        archive_error = read_archived_flag(data, update_data)
+        if archive_error:
+            return jsonify({'error': archive_error}), 400
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
         response = supabase.table('skills').update(update_data).eq('id', skill_id).execute()
@@ -220,6 +292,8 @@ def update_skill(skill_id):
             return jsonify({'data': response.data, 'message': 'Skill updated'}), 200
         return jsonify({'error': 'Skill not found'}), 404
     except Exception as e:
+        if _archive_column_missing(e):
+            return jsonify({'error': ARCHIVE_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete skill
@@ -241,7 +315,7 @@ def delete_skill(skill_id):
 def get_education():
     try:
         response = supabase.table('education').select('*').order('start_date', desc=True).execute()
-        return jsonify(apply_sort_order(response.data)), 200
+        return jsonify(apply_sort_order(visible_rows(response.data))), 200
     except Exception as e:
         print(f"GET education error: {str(e)}")
         import traceback
@@ -313,7 +387,12 @@ def update_education(edu_id):
                 return jsonify({'error': 'Logo too large (max 2 MB)'}), 413
             # Store as base64 since column is TEXT type
             update_data['organisation_logo'] = base64.b64encode(content).decode('utf-8')
-        
+
+        # JSON only: a form field is a string, which read_archived_flag rejects
+        archive_error = read_archived_flag(data, update_data)
+        if archive_error:
+            return jsonify({'error': archive_error}), 400
+
         print(f"Update data keys: {list(update_data.keys())}")
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
@@ -329,6 +408,8 @@ def update_education(edu_id):
         tb = traceback.format_exc()
         print(f"Update education error: {str(e)}")
         print(f"Traceback:\n{tb}")
+        if _archive_column_missing(e):
+            return jsonify({'error': ARCHIVE_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete education
@@ -350,7 +431,7 @@ def delete_education(edu_id):
 def get_work():
     try:
         response = supabase.table('work_experience').select('*').order('start_date', desc=True).execute()
-        return jsonify(apply_sort_order(response.data)), 200
+        return jsonify(apply_sort_order(visible_rows(response.data))), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -417,7 +498,12 @@ def update_work(work_id):
             if len(content) > 2 * 1024 * 1024:  # 2 MB max
                 return jsonify({'error': 'Logo too large (max 2 MB)'}), 413
             update_data['organization_logo'] = base64.b64encode(content).decode('utf-8')
-        
+
+        # JSON only: a form field is a string, which read_archived_flag rejects
+        archive_error = read_archived_flag(data, update_data)
+        if archive_error:
+            return jsonify({'error': archive_error}), 400
+
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
         response = supabase.table('work_experience').update(update_data).eq('id', work_id).execute()
@@ -425,6 +511,8 @@ def update_work(work_id):
             return jsonify({'data': response.data, 'message': 'Work experience updated'}), 200
         return jsonify({'error': 'Work experience not found'}), 404
     except Exception as e:
+        if _archive_column_missing(e):
+            return jsonify({'error': ARCHIVE_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete work experience
@@ -480,8 +568,9 @@ def get_work_logo(work_id):
         from flask import send_file
         import io
         
-        response = supabase.table('work_experience').select('organization_logo').eq('id', work_id).execute()
-        if not response.data:
+        # '*' (not just the logo) so the archived flag is read once the column exists
+        response = supabase.table('work_experience').select('*').eq('id', work_id).execute()
+        if not response.data or hidden_from_public(response.data[0]):
             return jsonify({'error': 'Work experience not found'}), 404
         
         logo_data = response.data[0].get('organization_logo')
@@ -515,7 +604,7 @@ def get_work_logo(work_id):
 def get_community():
     try:
         response = supabase.table('community_service').select('*').execute()
-        return jsonify(apply_sort_order(response.data)), 200
+        return jsonify(apply_sort_order(visible_rows(response.data))), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -562,6 +651,9 @@ def update_community(comm_id):
         # Legacy alias: "organization" maps to the programme_name column.
         if 'programme_name' not in update_data and 'organization' in data:
             update_data['programme_name'] = data['organization']
+        archive_error = read_archived_flag(data, update_data)
+        if archive_error:
+            return jsonify({'error': archive_error}), 400
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
         response = supabase.table('community_service').update(update_data).eq('id', comm_id).execute()
@@ -569,6 +661,8 @@ def update_community(comm_id):
             return jsonify({'data': response.data, 'message': 'Community service updated'}), 200
         return jsonify({'error': 'Community service not found'}), 404
     except Exception as e:
+        if _archive_column_missing(e):
+            return jsonify({'error': ARCHIVE_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete community service
@@ -635,10 +729,11 @@ def upload_community_files(comm_id):
 def download_community_file(comm_id, file_index):
     try:
         from flask import send_file
-        response = supabase.table('community_service').select('project_files').eq('id', comm_id).execute()
-        if not response.data:
+        # '*' (not just the files) so the archived flag is read once the column exists
+        response = supabase.table('community_service').select('*').eq('id', comm_id).execute()
+        if not response.data or hidden_from_public(response.data[0]):
             return jsonify({'error': 'Community service not found'}), 404
-        
+
         files = response.data[0].get('project_files')
         if not files:
             return jsonify({'error': 'No files found'}), 404
@@ -700,7 +795,7 @@ def delete_community_file(comm_id, file_index):
 def get_projects():
     try:
         response = supabase.table('other_information').select('*').execute()
-        return jsonify(apply_sort_order(response.data)), 200
+        return jsonify(apply_sort_order(visible_rows(response.data))), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -744,6 +839,9 @@ def update_project(proj_id):
                 if key in ['start_date', 'end_date'] and value == '':
                     value = None
                 update_data[key] = value
+        archive_error = read_archived_flag(data, update_data)
+        if archive_error:
+            return jsonify({'error': archive_error}), 400
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
         response = supabase.table('other_information').update(update_data).eq('id', proj_id).execute()
@@ -751,6 +849,8 @@ def update_project(proj_id):
             return jsonify({'data': response.data, 'message': 'Project updated'}), 200
         return jsonify({'error': 'Project not found'}), 404
     except Exception as e:
+        if _archive_column_missing(e):
+            return jsonify({'error': ARCHIVE_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete project
@@ -817,10 +917,11 @@ def upload_project_files(proj_id):
 def download_project_file(proj_id, file_index):
     try:
         from flask import send_file
-        response = supabase.table('other_information').select('project_files').eq('id', proj_id).execute()
-        if not response.data:
+        # '*' (not just the files) so the archived flag is read once the column exists
+        response = supabase.table('other_information').select('*').eq('id', proj_id).execute()
+        if not response.data or hidden_from_public(response.data[0]):
             return jsonify({'error': 'Project not found'}), 404
-        
+
         files = response.data[0].get('project_files')
         if not files:
             return jsonify({'error': 'No files found'}), 404
@@ -877,12 +978,42 @@ def delete_project_file(proj_id, file_index):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+# A reflection (e_portfolio row) can be attached to one project / experience
+# entry. Stored as "<collection>:<id>" in e_portfolio.linked_entry, e.g. "work:6".
+# Needs backend/migrations/2026-12-02_reflection_links.sql.
+LINKABLE_COLLECTIONS = ('work', 'community', 'projects')
+
+def normalize_linked_entry(value):
+    """Return (clean_value, error). '' / None -> (None, None) = not linked."""
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, 'linked_entry must be a string like "work:6"'
+    value = value.strip()
+    if value == '':
+        return None, None
+    collection, sep, raw_id = value.partition(':')
+    if not sep or collection not in LINKABLE_COLLECTIONS or not (raw_id.isascii() and raw_id.isdigit()):
+        return None, 'linked_entry must look like "work:6", "community:3" or "projects:2"'
+    return f'{collection}:{int(raw_id)}', None
+
+LINK_MIGRATION_MESSAGE = (
+    "Linking reflections isn't set up yet: run backend/migrations/2026-12-02_reflection_links.sql "
+    "in the Supabase SQL editor."
+)
+
+def _link_column_missing(error):
+    lowered = str(error).lower()
+    return 'linked_entry' in lowered and (
+        'does not exist' in lowered or 'schema cache' in lowered or 'column' in lowered
+    )
+
 # E-Portfolio activities endpoint
 @app.route('/api/e-portfolio', methods=['GET'])
 def get_e_portfolio():
     try:
         response = supabase.table('e_portfolio').select('*').execute()
-        return jsonify(apply_sort_order(response.data)), 200
+        return jsonify(apply_sort_order(visible_rows(response.data))), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -891,7 +1022,7 @@ def get_e_portfolio():
 def get_e_portfolio_item(item_id):
     try:
         response = supabase.table('e_portfolio').select('*').eq('id', item_id).execute()
-        if response.data:
+        if response.data and not hidden_from_public(response.data[0]):
             return jsonify(response.data[0]), 200
         return jsonify({'error': 'E-portfolio activity not found'}), 404
     except Exception as e:
@@ -925,9 +1056,19 @@ def create_e_portfolio():
         # Remove None values
         new_item = {k: v for k, v in new_item.items() if v is not None}
 
+        # Only sent by the new editor, so older clients keep working before the migration runs
+        if 'linked_entry' in data:
+            linked, link_error = normalize_linked_entry(data.get('linked_entry'))
+            if link_error:
+                return jsonify({'error': link_error}), 400
+            if linked is not None:
+                new_item['linked_entry'] = linked
+
         response = supabase.table('e_portfolio').insert(new_item).execute()
         return jsonify({'data': response.data, 'message': 'E-portfolio activity created'}), 201
     except Exception as e:
+        if _link_column_missing(e):
+            return jsonify({'error': LINK_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Update e-portfolio activity
@@ -952,6 +1093,16 @@ def update_e_portfolio(item_id):
                     value = None
                 update_data[key] = value
 
+        if 'linked_entry' in data:
+            linked, link_error = normalize_linked_entry(data.get('linked_entry'))
+            if link_error:
+                return jsonify({'error': link_error}), 400
+            update_data['linked_entry'] = linked  # None clears the link
+
+        archive_error = read_archived_flag(data, update_data)
+        if archive_error:
+            return jsonify({'error': archive_error}), 400
+
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
 
@@ -960,6 +1111,10 @@ def update_e_portfolio(item_id):
             return jsonify({'data': response.data, 'message': 'E-portfolio activity updated'}), 200
         return jsonify({'error': 'E-portfolio activity not found'}), 404
     except Exception as e:
+        if _link_column_missing(e):
+            return jsonify({'error': LINK_MIGRATION_MESSAGE}), 409
+        if _archive_column_missing(e):
+            return jsonify({'error': ARCHIVE_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete e-portfolio activity
@@ -983,8 +1138,9 @@ def download_e_portfolio_file(item_id, file_index=0):
         from flask import send_file
         import io
         
-        response = supabase.table('e_portfolio').select('artefacts_evidence_files').eq('id', item_id).execute()
-        if not response.data:
+        # '*' (not just the files) so the archived flag is read once the column exists
+        response = supabase.table('e_portfolio').select('*').eq('id', item_id).execute()
+        if not response.data or hidden_from_public(response.data[0]):
             return jsonify({'error': 'E-portfolio activity not found'}), 404
         
         files_data = response.data[0].get('artefacts_evidence_files')
@@ -1023,8 +1179,9 @@ def preview_e_portfolio_file(item_id, file_index=0):
         from flask import send_file
         import io
         
-        response = supabase.table('e_portfolio').select('artefacts_evidence_files').eq('id', item_id).execute()
-        if not response.data:
+        # '*' (not just the files) so the archived flag is read once the column exists
+        response = supabase.table('e_portfolio').select('*').eq('id', item_id).execute()
+        if not response.data or hidden_from_public(response.data[0]):
             return jsonify({'error': 'E-portfolio activity not found'}), 404
         
         files_data = response.data[0].get('artefacts_evidence_files')
@@ -1182,8 +1339,9 @@ def upload_e_portfolio_file(item_id):
 @app.route('/api/e-portfolio/<int:item_id>/files', methods=['GET'])
 def list_eportfolio_files(item_id):
     try:
-        resp = supabase.table('e_portfolio').select('artefacts_evidence_files, artefacts_evidence_links_texts').eq('id', item_id).execute()
-        if not resp.data:
+        # '*' (not just the files) so the archived flag is read once the column exists
+        resp = supabase.table('e_portfolio').select('*').eq('id', item_id).execute()
+        if not resp.data or hidden_from_public(resp.data[0]):
             return jsonify({'error': 'E-portfolio activity not found'}), 404
         row = resp.data[0]
         files_field = row.get('artefacts_evidence_files')
@@ -1379,11 +1537,11 @@ def get_portfolio():
             pass
 
         return jsonify({
-            'skills': apply_sort_order(skills_data),
-            'education': apply_sort_order(education.data),
-            'work': apply_sort_order(work.data),
-            'community': apply_sort_order(community.data),
-            'projects': apply_sort_order(projects.data)
+            'skills': apply_sort_order(visible_rows(skills_data)),
+            'education': apply_sort_order(visible_rows(education.data)),
+            'work': apply_sort_order(visible_rows(work.data)),
+            'community': apply_sort_order(visible_rows(community.data)),
+            'projects': apply_sort_order(visible_rows(projects.data))
         }), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
