@@ -1,22 +1,29 @@
 <template>
   <div class="app">
+    <a href="#main" class="skip-link">Skip to content</a>
     <TopNavbar />
-    <main class="content">
+    <main id="main" class="content" tabindex="-1">
       <router-view />
     </main>
 
     <!-- Session Timeout Warning Modal -->
     <div v-if="showSessionWarning" class="session-modal-overlay">
-      <div class="session-modal">
-        <div class="session-modal-header">
-          <i class="fas fa-exclamation-triangle"></i>
+      <div
+        class="session-modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="session-modal-title"
+        aria-describedby="session-modal-desc"
+      >
+        <div id="session-modal-title" class="session-modal-header">
+          <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
           Session Expiring
         </div>
-        <div class="session-modal-content">
+        <div id="session-modal-desc" class="session-modal-content">
           Your session will expire in 5 minutes due to inactivity. Click below to stay logged in.
         </div>
         <div class="session-modal-actions">
-          <button class="btn" @click="handleStayLoggedIn">Stay Logged In</button>
+          <button ref="stayBtnRef" class="btn" @click="handleStayLoggedIn">Stay Logged In</button>
           <button class="btn secondary" @click="handleLogoutNow">Logout Now</button>
         </div>
       </div>
@@ -25,33 +32,43 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { useTheme } from './lib/theme.js'
+import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import './lib/theme.js' // applies the saved theme on startup
 import { logout, initializeAuth } from './lib/auth.js'
 import { useSessionTimeout } from './lib/sessionTimeout.js'
 import TopNavbar from './components/TopNavbar.vue'
 import '@fortawesome/fontawesome-free/css/all.min.css'
 
-const { isDark } = useTheme()
 const showSessionWarning = ref(false)
-const isInitializing = ref(true)
+const stayBtnRef = ref(null)
+let focusBeforeWarning = null
 
 // Use session timeout composable
 useSessionTimeout()
 
 // Handle session warning events
 const handleSessionWarning = (event) => {
+  if(!showSessionWarning.value){
+    const active = document.activeElement
+    focusBeforeWarning = active instanceof HTMLElement && active !== document.body ? active : null
+  }
   showSessionWarning.value = true
+  // Move keyboard focus to the warning so it can be answered (it sits above any editor pop-up)
+  nextTick(() => stayBtnRef.value?.focus())
 }
 
 const handleSessionExpired = (event) => {
   showSessionWarning.value = false
+  focusBeforeWarning = null
   // User will be logged out automatically by the composable
 }
 
 const handleStayLoggedIn = () => {
   showSessionWarning.value = false
   // Activity tracking will automatically reset the timer
+  const el = focusBeforeWarning
+  focusBeforeWarning = null
+  if(el && el.isConnected) nextTick(() => el.focus({ preventScroll: true }))
 }
 
 const handleLogoutNow = () => {
@@ -62,8 +79,7 @@ const handleLogoutNow = () => {
 onMounted(async () => {
   // Initialize auth on app startup - validate tokens and potentially refresh them
   await initializeAuth()
-  isInitializing.value = false
-  
+
   window.addEventListener('session:warning', handleSessionWarning)
   window.addEventListener('session:expired', handleSessionExpired)
 })
@@ -75,18 +91,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.app {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  overflow: hidden;
-}
-
-.content {
-  flex: 1;
-  padding: 20px;
-  overflow: auto;
-  height: 100%;
+/* Layout for .app/.content lives in styles.css (the document scrolls, not an inner div) */
+.content:focus {
+  outline: none;
 }
 
 .session-modal-overlay {

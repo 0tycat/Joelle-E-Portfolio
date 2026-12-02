@@ -49,13 +49,6 @@
         </div>
       </div>
 
-      <!-- Interests Section -->
-      <div class="nav-item">
-        <RouterLink to="/interests" @click="closeOnMobile" class="nav-link">
-          Interests
-        </RouterLink>
-      </div>
-
       <!-- Auth Section -->
       <div class="auth-section">
         <button v-if="!isAuthed" class="btn" @click="goLogin">Login</button>

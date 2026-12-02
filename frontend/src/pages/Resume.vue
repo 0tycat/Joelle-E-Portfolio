@@ -1,3 +1,8 @@
+<!--
+  UNPUBLISHED (2026-12-01): this old editor page is no longer routed or linked.
+  Editing now happens in pop-up modals on the one-page site (src/pages/Home.vue + src/components/editor/).
+  Kept only for reference — safe to delete during the redundant-files cleanup.
+-->
 <template>
   <div class="resume-container">
     <!-- Skip to Section Navigation -->
@@ -180,7 +185,7 @@
           <button class="btn secondary" @click="closeAddWork"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="workError" style="color:#fca5a5">{{ workError }}</p>
+      <p v-if="workError" style="color:var(--danger-text)">{{ workError }}</p>
     </Modal>
 
     <Modal :open="showEditWork" title="Edit Work" @close="closeEditWork">
@@ -199,7 +204,7 @@
           <button class="btn secondary" @click="closeEditWork"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="workError" style="color:#fca5a5">{{ workError }}</p>
+      <p v-if="workError" style="color:var(--danger-text)">{{ workError }}</p>
     </Modal>
 
     <!-- Education Modals -->
@@ -218,7 +223,7 @@
           <button class="btn secondary" @click="closeAddEducation"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="educationError" style="color:#fca5a5">{{ educationError }}</p>
+      <p v-if="educationError" style="color:var(--danger-text)">{{ educationError }}</p>
     </Modal>
 
     <Modal :open="showEditEducation" title="Edit Education" @close="closeEditEducation">
@@ -236,7 +241,7 @@
           <button class="btn secondary" @click="closeEditEducation"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="educationError" style="color:#fca5a5">{{ educationError }}</p>
+      <p v-if="educationError" style="color:var(--danger-text)">{{ educationError }}</p>
     </Modal>
 
     <!-- Skills Modals -->
@@ -252,7 +257,7 @@
           <button class="btn secondary" @click="closeAddSkill"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="skillsError" style="color:#fca5a5">{{ skillsError }}</p>
+      <p v-if="skillsError" style="color:var(--danger-text)">{{ skillsError }}</p>
     </Modal>
 
     <Modal :open="showEditSkill" title="Edit Skill" @close="closeEditSkill">
@@ -267,7 +272,7 @@
           <button class="btn secondary" @click="closeEditSkill"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="skillsError" style="color:#fca5a5">{{ skillsError }}</p>
+      <p v-if="skillsError" style="color:var(--danger-text)">{{ skillsError }}</p>
     </Modal>
 
     <!-- Confirm Delete Modals -->
@@ -385,7 +390,7 @@ async function addWork(){
     newWorkLogo.value = null
     await refreshWork()
     showAddWork.value = false
-  }catch(e){ workError.value = 'Add failed' }
+  }catch(e){ workError.value = 'Add failed: ' + (e?.message || 'unknown error') }
 }
 
 function startEditWork(w){
@@ -405,7 +410,7 @@ async function performEditWork(){
     editWorkLogo.value = null
     closeEditWork()
     await refreshWork()
-  }catch(e){ workError.value = 'Update failed' }
+  }catch(e){ workError.value = 'Update failed: ' + (e?.message || 'unknown error') }
 }
 
 function onNewWorkLogoSelected(file){ newWorkLogo.value = file }
@@ -418,7 +423,7 @@ function closeWorkConfirm(){ showWorkConfirm.value = false; deleteWorkTargetId =
 async function performDeleteWork(){
   workError.value = ''
   try{ await deleteWork(deleteWorkTargetId); closeWorkConfirm(); await refreshWork() }
-  catch(e){ workError.value = 'Delete failed' }
+  catch(e){ workError.value = 'Delete failed: ' + (e?.message || 'unknown error') }
 }
 
 // ========== EDUCATION ==========
@@ -490,7 +495,7 @@ async function addEducation(){
     newEducationLogo.value = null
     await refreshEducation()
     showAddEducation.value = false
-  }catch(e){ educationError.value = 'Add failed' }
+  }catch(e){ educationError.value = 'Add failed: ' + (e?.message || 'unknown error') }
 }
 
 function startEditEducation(e){
@@ -509,7 +514,7 @@ async function performEditEducation(){
     editEducationLogo.value = null
     closeEditEducation()
     await refreshEducation()
-  }catch(err){ educationError.value = 'Update failed' }
+  }catch(err){ educationError.value = 'Update failed: ' + (err?.message || 'unknown error') }
 }
 
 function onNewEducationLogoSelected(file){ newEducationLogo.value = file }
@@ -522,7 +527,7 @@ function closeEducationConfirm(){ showEducationConfirm.value = false; deleteEduc
 async function performDeleteEducation(){
   educationError.value = ''
   try{ await deleteEducation(deleteEducationTargetId); closeEducationConfirm(); await refreshEducation() }
-  catch(err){ educationError.value = 'Delete failed' }
+  catch(err){ educationError.value = 'Delete failed: ' + (err?.message || 'unknown error') }
 }
 
 // ========== SKILLS ==========
@@ -595,7 +600,7 @@ async function addSkill(){
     newSkill.value = { skill_name:'', proficiency:'' }
     await refreshSkills()
     showAddSkill.value = false
-  }catch(e){ skillsError.value = 'Add failed' }
+  }catch(e){ skillsError.value = 'Add failed: ' + (e?.message || 'unknown error') }
 }
 
 function startEditSkill(s){
@@ -613,7 +618,7 @@ async function performEditSkill(){
     await putSkill(editSkillTargetId, { skill_name: editSkill.value.skill_name, proficiency: Number(editSkill.value.proficiency) })
     closeEditSkill()
     await refreshSkills()
-  }catch(e){ skillsError.value = 'Update failed' }
+  }catch(e){ skillsError.value = 'Update failed: ' + (e?.message || 'unknown error') }
 }
 
 function askRemoveSkill(s){ deleteSkillTargetId = s.id; deleteSkillLabel.value = s.skill_name; showSkillConfirm.value = true }
@@ -621,7 +626,7 @@ function closeSkillConfirm(){ showSkillConfirm.value = false; deleteSkillTargetI
 async function performDeleteSkill(){
   skillsError.value = ''
   try{ await deleteSkill(deleteSkillTargetId); closeSkillConfirm(); await refreshSkills() }
-  catch(e){ skillsError.value = 'Delete failed' }
+  catch(e){ skillsError.value = 'Delete failed: ' + (e?.message || 'unknown error') }
 }
 
 // ========== UTILITIES ==========

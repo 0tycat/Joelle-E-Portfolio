@@ -1,3 +1,8 @@
+<!--
+  UNPUBLISHED (2026-12-01): this old editor page is no longer routed or linked.
+  Editing now happens in pop-up modals on the one-page site (src/pages/Home.vue + src/components/editor/).
+  Kept only for reference — safe to delete during the redundant-files cleanup.
+-->
 <template>
   <section class="eportfolio-section">
     <!-- Header Card with Profile Info -->
@@ -19,15 +24,15 @@
         <div class="header-main-content">
           <h2 class="greeting">Hello :D</h2>
           <h3 class="intro-title">My name is Joelle Low</h3>
-          <p class="intro-text">I am a third-year undergraduate student pursuing a Bachelor of Science (Information Systems) degree in Singapore Management University.</p>
+          <p class="intro-text">I am a final-year undergraduate student pursuing a Bachelor of Science (Information Systems) degree in Singapore Management University.</p>
           
           <h3 class="intro-title">I am an avid learner</h3>
           <p class="intro-text">— who is eager to acquire new experiences and apply my current capabilities into different settings. I aspire to be able to make impactful changes in people's lives. I am open to learning new things!</p>
 
           <div class="header-buttons">
-            <button class="btn btn-outline">RESUME</button>
-            <button class="btn btn-outline">Projects</button>
-            <button class="btn btn-outline" @click="showActivities = true">Experience</button>
+            <button class="btn btn-outline" @click="router.push('/resume')">RESUME</button>
+            <button class="btn btn-outline" @click="router.push('/projects')">Projects</button>
+            <button class="btn btn-outline" @click="showActivities = true; $nextTick(() => $el.querySelector('.activities-section')?.scrollIntoView({ behavior: 'smooth' }))">Activities</button>
           </div>
 
           <button class="read-more-btn" @click="showFullIntro = !showFullIntro">
@@ -76,7 +81,7 @@
 
       <div v-if="loading">Loading...</div>
       <div v-else>
-        <p v-if="error" style="color:#fca5a5">{{ error }}</p>
+        <p v-if="error" style="color:var(--danger-text)">{{ error }}</p>
         <div v-else>
           <div v-if="items.length===0" class="card">No activities yet.</div>
           <div v-for="item in items" :key="item.id" class="card">
@@ -142,7 +147,7 @@
           <button class="btn secondary" @click="closeAdd"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="error" style="color:#fca5a5; margin-top:8px">{{ error }}</p>
+      <p v-if="error" style="color:var(--danger-text); margin-top:8px">{{ error }}</p>
     </Modal>
 
     <!-- Edit Modal -->
@@ -165,7 +170,7 @@
           <button class="btn secondary" @click="closeEdit"><i class="fas fa-times"></i> Cancel</button>
         </div>
       </div>
-      <p v-if="error" style="color:#fca5a5; margin-top:8px">{{ error }}</p>
+      <p v-if="error" style="color:var(--danger-text); margin-top:8px">{{ error }}</p>
     </Modal>
 
     <!-- Confirm Delete Modal -->
@@ -181,6 +186,7 @@
 
 <script setup>
 import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { apiGet, postEPortfolio, deleteEPortfolio, putEPortfolio, deleteEPortfolioFile } from '../lib/api.js'
 import { isAuthed as authIsAuthed } from '../lib/auth.js'
 import Modal from '../components/Modal.vue'
@@ -193,7 +199,9 @@ const items = ref([])
 const loading = ref(true)
 const error = ref('')
 const isAuthed = authIsAuthed
-const showActivities = ref(false)
+const router = useRouter()
+// This page is now the owner's activities editor (/activities), so show the list by default
+const showActivities = ref(true)
 const showFullIntro = ref(false)
 const newItem = ref({
   activity_name: '',
@@ -312,7 +320,7 @@ async function performDelete(){
     await deleteEPortfolio(deleteTargetId)
     closeConfirm()
     await refresh()
-  }catch(err){ error.value = 'Delete failed' }
+  }catch(err){ error.value = 'Delete failed: ' + (err?.message || 'unknown error') }
 }
 
 // File dropzone handlers removed
