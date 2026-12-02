@@ -111,6 +111,54 @@ export function getCached(path, { transform = (d) => d, timeoutMs } = {}){
   return { cached: hit ? hit.data : null, fresh }
 }
 
+// ── Profile photo (hero avatar) ──────────────────────────────────────────────
+// GET /api/profile-photo → { photo: "data:image/…;base64,…" | null }. Public data, so a save
+// or remove updates BOTH the public and the editor cache, and the next reload shows it at once.
+const PROFILE_PHOTO_PATH = '/api/profile-photo'
+let photoSaves = 0          // bumps on every successful save / remove in this tab
+let lastSavedPhoto = null
+
+function photoFrom(data){
+  const p = data?.photo
+  return typeof p === 'string' && p.startsWith('data:image/') ? p : null
+}
+
+function rememberPhoto(photo){
+  photoSaves += 1
+  lastSavedPhoto = photo
+  writeCache(PROFILE_PHOTO_PATH, photo, false)
+  writeCache(PROFILE_PHOTO_PATH, photo, true)
+}
+
+// { cached, fresh } like getCached; both are a data URL or null (`cached` null = nothing cached)
+export function getProfilePhoto(){
+  const before = photoSaves
+  const { cached, fresh } = getCached(PROFILE_PHOTO_PATH, { transform: photoFrom })
+  return {
+    cached,
+    // A save / remove finished while this was loading: its answer is older, so keep the saved one
+    fresh: fresh.then((photo) => {
+      if(photoSaves === before) return photo
+      rememberPhoto(lastSavedPhoto)
+      return lastSavedPhoto
+    })
+  }
+}
+
+// dataUrl: "data:image/jpeg;base64,…". Resolves to the stored photo.
+export async function saveProfilePhoto(dataUrl){
+  const res = await apiPut(PROFILE_PHOTO_PATH, { photo: dataUrl })
+  const photo = photoFrom(res) || dataUrl
+  rememberPhoto(photo)
+  return photo
+}
+
+export async function removeProfilePhoto(){
+  await apiDelete(PROFILE_PHOTO_PATH)
+  rememberPhoto(null)
+  return null
+}
+
 // Editor-only reads (the editor pop-up). Goes through authedFetch so a nearly expired token
 // is refreshed first: the API only includes archived rows for a valid editor token.
 async function editorGetJson(path, { timeoutMs = 70000 } = {}){

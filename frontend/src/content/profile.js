@@ -76,5 +76,15 @@ export const profile = {
       text: 'I value cooperation and clear communication because they keep projects and activity planning on track.',
       example: 'As Product Owner for my Final Year Project, I led a 6-person team through 6 fortnightly SCRUM sprints, turning The Circular Classroom\'s needs into a prioritised backlog.'
     }
+  ],
+
+  // "Outside of work" strip in the About section. `note` is optional (hidden when '').
+  // Icons: any Font Awesome 7 free icon (fas = solid, fa-brands = logos).
+  hobbies: [
+    { title: 'Yoga', icon: 'fas fa-spa', note: '' },
+    { title: 'Running', icon: 'fas fa-person-running', note: '' },
+    { title: 'Soap making', icon: 'fas fa-soap', note: '' },
+    { title: 'Travelling', icon: 'fas fa-route', note: 'Road trips and flights' },
+    { title: 'YouTube commentaries', icon: 'fa-brands fa-youtube', note: 'My go-to listen' }
   ]
 }

@@ -37,15 +37,32 @@
       </div>
 
       <div class="hero-visual">
-        <img
-          v-if="profile.photo"
-          :src="profile.photo"
-          :alt="profile.photoAlt"
-          class="hero-photo"
-          width="320" height="320"
-          fetchpriority="high"
-        />
-        <div v-else class="monogram" aria-hidden="true">{{ profile.initials }}</div>
+        <!-- Photo saved from the editor, else profile.photo, else the monogram (same-size circle) -->
+        <div class="hero-avatar">
+          <img
+            v-if="heroPhoto"
+            :src="heroPhoto"
+            :alt="profile.photoAlt"
+            class="hero-photo"
+            width="320" height="320"
+            fetchpriority="high"
+            @error="failedPhoto = heroPhoto"
+          />
+          <div v-else class="monogram" aria-hidden="true">{{ profile.initials }}</div>
+          <button
+            v-if="isAuthed"
+            ref="photoBtnRef"
+            type="button"
+            class="photo-edit-btn"
+            aria-label="Change profile photo"
+            aria-haspopup="dialog"
+            title="Change profile photo"
+            @click="photoEditorOpen = true"
+          >
+            <i class="fas fa-camera" aria-hidden="true"></i>
+          </button>
+        </div>
+        <p v-if="isAuthed" class="visually-hidden" role="status">{{ photoStatus }}</p>
       </div>
     </section>
 
@@ -87,6 +104,19 @@
           <p v-if="v.example" class="value-example"><strong>In practice:</strong> {{ v.example }}</p>
         </li>
       </ul>
+
+      <template v-if="profile.hobbies?.length">
+        <h3 class="sub-title" v-reveal>Outside of work</h3>
+        <ul class="hobby-list" v-reveal>
+          <li v-for="hobby in profile.hobbies" :key="hobby.title" class="hobby">
+            <span class="hobby-icon" aria-hidden="true"><i :class="hobby.icon"></i></span>
+            <span class="hobby-text">
+              <span class="hobby-title">{{ hobby.title }}</span>
+              <span v-if="hobby.note" class="hobby-note">{{ hobby.note }}</span>
+            </span>
+          </li>
+        </ul>
+      </template>
     </section>
 
     <!-- ───────────── PROJECTS ───────────── -->
@@ -516,6 +546,19 @@
       @deleted="onEditorDeleted"
     />
 
+    <!-- Profile photo editor (editors only; lazy-loaded like EntryEditor) -->
+    <PhotoEditor
+      v-if="isAuthed || photoEditorOpen"
+      :open="photoEditorOpen"
+      :current-photo="dbPhoto"
+      :fallback-photo="profile.photo || ''"
+      :initials="profile.initials"
+      :alt="profile.photoAlt"
+      :return-focus="photoBtnRef"
+      @close="photoEditorOpen = false"
+      @saved="onPhotoSaved"
+    />
+
     <!-- Read-only reflection pop-up ("Read my reflection" on project / experience cards) -->
     <ReflectionModal
       :open="reflectionOpen"
@@ -532,7 +575,7 @@
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { profile } from '../content/profile.js'
-import { getCached, saveOrder } from '../lib/api.js'
+import { getCached, getProfilePhoto, saveOrder } from '../lib/api.js'
 import { isAuthed } from '../lib/auth.js'
 import { activeSection, prefersReducedMotion, scrollToSection } from '../lib/scrollspy.js'
 import { dateRange } from '../lib/date.js'
@@ -542,6 +585,7 @@ import ReflectionModal from '../components/ReflectionModal.vue'
 
 // Editor pop-up: its own chunk, only fetched when an editor is signed in
 const EntryEditor = defineAsyncComponent(() => import('../components/editor/EntryEditor.vue'))
+const PhotoEditor = defineAsyncComponent(() => import('../components/editor/PhotoEditor.vue'))
 
 const route = useRoute()
 const PROJECT_LIMIT = 4
@@ -1004,6 +1048,44 @@ watch(() => viewerReflections.value.length, (n) => {
   if(!n && reflectionOpen.value) closeReflections()
 })
 
+// ── Hero photo ───────────────────────────────────────────────────────────────
+// The editor can save a photo (stored in the database as a data URL). The hero shows it, else
+// the static profile.photo, else the monogram. A cached copy shows instantly on repeat visits;
+// any failure just leaves the static fallback, so the hero never waits on or breaks with the API.
+const dbPhoto = ref(null)
+const failedPhoto = ref('')   // src whose <img> failed to load → monogram
+const photoEditorOpen = ref(false)
+const photoBtnRef = ref(null)
+const photoStatus = ref('')   // announced after a save / remove, once the dialog has fully closed
+let photoStatusTimer = 0
+const heroPhoto = computed(() => {
+  const src = dbPhoto.value || profile.photo || ''
+  return src && src !== failedPhoto.value ? src : ''
+})
+
+async function loadPhoto(){
+  const { cached, fresh } = getProfilePhoto()
+  if(cached) dbPhoto.value = cached
+  try{
+    dbPhoto.value = await fresh
+  }catch(err){
+    console.warn('[portfolio] /api/profile-photo failed:', err)
+  }
+}
+// Started during setup (not onMounted) so a cached photo is in place for the first paint
+loadPhoto()
+
+function onPhotoSaved(photo){
+  dbPhoto.value = photo || null
+  // Clear first so a repeated message still changes the live region, and set it after
+  // the dialog's ~220ms leave transition so the aria-modal dialog is gone by then
+  photoStatus.value = ''
+  clearTimeout(photoStatusTimer)
+  photoStatusTimer = setTimeout(() => {
+    photoStatus.value = photo ? 'Profile photo updated.' : 'Profile photo removed.'
+  }, 400)
+}
+
 // ── Editor pop-up (EntryEditor) ──────────────────────────────────────────────
 const editorOpen = ref(false)
 const editorCollection = ref('projects')
@@ -1433,6 +1515,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(slowTimer)
+  clearTimeout(photoStatusTimer)
   spy?.disconnect()
   revealObserver?.disconnect()
   revealObserver = null
@@ -1556,6 +1639,34 @@ onBeforeUnmount(() => {
   font-weight: 800;
   letter-spacing: -0.04em;
 }
+/* Wraps the circle so the editor's camera button can sit on its edge */
+.hero-avatar{ position: relative; z-index: 1; display: flex; align-items: flex-start; flex-shrink: 0; }
+/* Centred on the circle's lower-right edge (45°): 14.6% ≈ (1 - 1/√2) / 2 of the box, minus half the button */
+.photo-edit-btn{
+  position: absolute;
+  right: calc(14.6% - 22px);
+  bottom: calc(14.6% - 22px);
+  z-index: 2;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 3px solid var(--bg-primary);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: background .2s ease, transform .2s ease;
+}
+.photo-edit-btn:hover{ background: var(--accent-hover); transform: scale(1.06); }
+/* The global :focus-visible ring squares the corners; keep this one round */
+.photo-edit-btn:focus-visible{ border-radius: 50%; }
+@media (prefers-reduced-motion: reduce){
+  .photo-edit-btn{ transition: none; }
+  .photo-edit-btn:hover{ transform: none; }
+}
 
 /* ── CTAs ── */
 .cta{
@@ -1675,6 +1786,33 @@ onBeforeUnmount(() => {
 .value-card h4{ margin: 0 0 6px; font-size: 1.1rem; color: var(--text-primary); }
 .value-card p{ margin: 0; color: var(--text-secondary); line-height: 1.6; }
 .value-example{ margin-top: 10px !important; font-size: .95rem; }
+
+/* ── Hobbies ("Outside of work") ── */
+.hobby-list{
+  list-style: none; margin: 0; padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+.hobby{
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--surface-border);
+  border-radius: 14px;
+  min-width: 0;
+}
+.hobby-icon{
+  flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.hobby-text{ display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.hobby-title{ font-weight: 600; color: var(--text-primary); }
+.hobby-note{ font-size: .85rem; color: var(--text-secondary); }
 
 /* ── Project cards ── */
 .project-grid{
@@ -2154,7 +2292,7 @@ onBeforeUnmount(() => {
 @media print{
   .reveal{ opacity: 1 !important; transform: none !important; transition: none !important; }
   .waking-toast{ display: none; }
-  .editor-tools, .edit-btn, .reorder-bar, .order-panel, .chip-btn i, .archived-pill{ display: none !important; }
+  .editor-tools, .edit-btn, .reorder-bar, .order-panel, .chip-btn i, .archived-pill, .photo-edit-btn{ display: none !important; }
   /* Pop-up triggers do nothing on paper; the unlinked list is editor-only */
   .reflect-btn, .add-reflect-btn, .unlinked-panel{ display: none !important; }
 }

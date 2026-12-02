@@ -5,10 +5,12 @@ from functools import wraps
 from dotenv import load_dotenv
 import os
 import io
+import re
 import uuid
 import requests
 import psycopg2
 import base64
+from datetime import datetime, timezone
 from werkzeug.utils import secure_filename
 
 # Load environment variables
@@ -1499,6 +1501,103 @@ def update_order(collection):
     except Exception as e:
         if _is_missing_sort_order_column(e):
             return jsonify({'error': ORDER_MIGRATION_MESSAGE}), 409
+        return jsonify({'error': str(e)}), 500
+
+# ── Profile photo (hero avatar) ──────────────────────────────────────────────
+# Stored as a data URL in public.site_settings under key 'profile_photo'
+# (see backend/migrations/2026-12-02_site_settings.sql). The frontend crops and
+# shrinks the image to <= 512x512 JPEG before upload, so the value stays small.
+SITE_SETTINGS_TABLE = 'site_settings'
+PROFILE_PHOTO_KEY = 'profile_photo'
+PROFILE_PHOTO_MAX_BYTES = 2 * 1024 * 1024  # decoded image size
+PROFILE_PHOTO_PREFIX = re.compile(r'^data:image/(jpeg|png|webp);base64,')
+SITE_SETTINGS_MIGRATION_MESSAGE = (
+    "Profile photo storage isn't set up yet: run backend/migrations/2026-12-02_site_settings.sql "
+    "in the Supabase SQL editor."
+)
+
+def _site_settings_missing(error):
+    code = str(getattr(error, 'code', '') or '')
+    if code in ('PGRST205', '42P01'):
+        return True
+    lowered = (str(getattr(error, 'message', '') or '') + ' ' + str(error)).lower()
+    return 'site_settings' in lowered and (
+        'relation' in lowered or 'schema cache' in lowered or 'does not exist' in lowered
+    )
+
+def _image_bytes_match(kind, raw):
+    if kind == 'jpeg':
+        return raw.startswith(b'\xff\xd8\xff')
+    if kind == 'png':
+        return raw.startswith(b'\x89PNG')
+    if kind == 'webp':
+        return len(raw) >= 12 and raw[:4] == b'RIFF' and raw[8:12] == b'WEBP'
+    return False
+
+# Public: the hero must never break, so any failure reads as "no photo"
+@app.route('/api/profile-photo', methods=['GET'])
+def get_profile_photo():
+    try:
+        response = (
+            supabase.table(SITE_SETTINGS_TABLE)
+            .select('value')
+            .eq('key', PROFILE_PHOTO_KEY)
+            .limit(1)
+            .execute()
+        )
+        rows = response.data or []
+        value = rows[0].get('value') if rows else None
+        return jsonify({'photo': value or None}), 200
+    except Exception as e:
+        print(f"GET profile photo error: {str(e)}")
+        return jsonify({'photo': None}), 200
+
+@app.route('/api/profile-photo', methods=['PUT', 'OPTIONS'])
+@require_auth
+def update_profile_photo():
+    if request.method == 'OPTIONS':
+        return '', 204
+    data = request.get_json(silent=True)
+    photo = data.get('photo') if isinstance(data, dict) else None
+    if not isinstance(photo, str):
+        return jsonify({'error': 'Body must be {"photo": "data:image/...;base64,..."}'}), 400
+    match = PROFILE_PHOTO_PREFIX.match(photo)
+    if not match:
+        return jsonify({'error': 'The photo must be a JPG, PNG or WebP image.'}), 400
+    # Cheap early reject before decoding: base64 is ~4/3 the decoded size
+    if len(photo) - match.end() > (PROFILE_PHOTO_MAX_BYTES * 4) // 3 + 8:
+        return jsonify({'error': 'Photo too large (max 2 MB).'}), 413
+    try:
+        raw = base64.b64decode(photo[match.end():], validate=True)
+    except Exception:
+        return jsonify({'error': "The photo data couldn't be read. Please choose the image again."}), 400
+    if len(raw) > PROFILE_PHOTO_MAX_BYTES:
+        return jsonify({'error': 'Photo too large (max 2 MB).'}), 413
+    if not _image_bytes_match(match.group(1), raw):
+        return jsonify({'error': "The photo data doesn't match its image type. Please choose the image again."}), 400
+
+    try:
+        # "key" is the primary key, so PostgREST merges on it (no on_conflict needed)
+        supabase.table(SITE_SETTINGS_TABLE).upsert({
+            'key': PROFILE_PHOTO_KEY,
+            'value': photo,
+            'updated_at': datetime.now(timezone.utc).isoformat()
+        }).execute()
+        return jsonify({'photo': photo}), 200
+    except Exception as e:
+        if _site_settings_missing(e):
+            return jsonify({'error': SITE_SETTINGS_MIGRATION_MESSAGE}), 409
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/profile-photo', methods=['DELETE'])
+@require_auth
+def delete_profile_photo():
+    try:
+        supabase.table(SITE_SETTINGS_TABLE).delete().eq('key', PROFILE_PHOTO_KEY).execute()
+        return jsonify({'photo': None}), 200
+    except Exception as e:
+        if _site_settings_missing(e):
+            return jsonify({'error': SITE_SETTINGS_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Get all portfolio data at once
