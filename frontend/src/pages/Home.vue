@@ -51,7 +51,8 @@
 
     <!-- One quiet, page-level notice if the API is unreachable (instead of an alert per section) -->
     <p v-if="anyFailed" class="page-error" role="status">
-      <span>Some sections couldn't be loaded right now — you can still reach me through the contact links below.</span>
+      <span v-if="onlyReflectionsFailed">Reflections couldn't be loaded right now, so the “Read my reflection” buttons and the Unlinked reflections list are hidden.</span>
+      <span v-else>Some sections couldn't be loaded right now — you can still reach me through the contact links below.</span>
       <button class="link-btn" @click="loadAll">Try again</button>
     </p>
 
@@ -184,86 +185,7 @@
         {{ showAllProjects ? 'Show fewer projects' : `Show all ${projectCards.length} projects` }}
         <i :class="showAllProjects ? 'fas fa-chevron-up' : 'fas fa-chevron-down'" aria-hidden="true"></i>
       </button>
-      <p v-if="isEmpty(res.projects) && !activityCards.length" class="empty-note">New projects are on the way — check back soon.</p>
-
-      <!-- Case studies from the E-Portfolio activities (rendered when there are any, or for the editor so they can add one) -->
-      <template v-if="activityCards.length || isAuthed">
-        <div class="sub-head" v-reveal>
-          <h3 class="sub-title">Case studies &amp; highlights</h3>
-          <div v-if="isAuthed" class="editor-tools">
-            <button id="add-activities" type="button" class="ed-btn" @click="openEditor('activities')">
-              <i class="fas fa-plus" aria-hidden="true"></i> Add case study
-            </button>
-            <button
-              v-if="activityCards.length > 1 || reorder.activities"
-              type="button"
-              class="ed-btn"
-              :class="{ 'is-active': reorder.activities }"
-              aria-controls="case-list"
-              @click="toggleReorder('activities')"
-            >
-              <i :class="reorder.activities ? 'fas fa-check' : 'fas fa-grip-vertical'" aria-hidden="true"></i>
-              {{ reorder.activities ? 'Done' : 'Reorder' }}
-            </button>
-          </div>
-        </div>
-        <OrderPanel v-if="isAuthed || orderStatus.activities.state" :active="reorder.activities" :status="orderStatus.activities" />
-        <p v-if="isAuthed && !activityCards.length && !res.activities.loading" class="empty-note">
-          No case studies yet. Use “Add case study” and it will appear here.
-        </p>
-        <div
-          v-if="activityCards.length"
-          id="case-list"
-          ref="caseGridEl"
-          class="case-grid"
-          :class="{ reordering: reorder.activities }"
-        >
-          <article
-            v-for="(a, i) in activityCards"
-            :key="a.id"
-            class="case-card"
-            :class="{ editable: isAuthed }"
-            :data-sort-key="a.sortKey"
-            :data-entry="`activities:${a.id}`"
-            v-reveal
-          >
-            <ReorderBar
-              v-if="reorder.activities"
-              :index="i"
-              :total="activityCards.length"
-              :name="a.activity_name || 'case study'"
-              :move-id="`activities:${a.sortKey}`"
-              @move="(d) => moveItem('activities', a.sortKey, d)"
-            />
-            <button
-              v-else-if="isAuthed"
-              type="button"
-              class="icon-btn edit-btn"
-              :aria-label="`Edit ${a.activity_name || 'case study'}`"
-              title="Edit"
-              @click="openEditor('activities', a.id)"
-            ><i class="fas fa-pen" aria-hidden="true"></i></button>
-            <p class="card-kicker">
-              <span v-if="a.activity_type" class="pill">{{ a.activity_type }}</span>
-              {{ dateRange(a.start_date, a.finish_date) }}
-            </p>
-            <h4 class="case-title">{{ a.activity_name }}</h4>
-            <p v-if="a.organisation_module" class="case-org">{{ a.organisation_module }}</p>
-            <RichText v-if="a.description" :text="a.description" class="card-body" />
-            <details v-if="!reorder.activities && (a.what_i_did || a.skills_tools_acquired || a.takeaways)" class="more">
-              <summary>Read the case study</summary>
-              <div v-if="a.what_i_did" class="more-block"><h5>What I did</h5><RichText :text="a.what_i_did" /></div>
-              <div v-if="a.skills_tools_acquired" class="more-block"><h5>Skills &amp; tools</h5><RichText :text="a.skills_tools_acquired" /></div>
-              <div v-if="a.takeaways" class="more-block"><h5>What I learned</h5><RichText :text="a.takeaways" /></div>
-            </details>
-            <div v-if="!reorder.activities && a.links.length" class="card-links">
-              <a v-for="(l, li) in a.links" :key="`${li}-${l.url}`" :href="l.url" target="_blank" rel="noopener noreferrer">
-                <i class="fas fa-link" aria-hidden="true"></i> {{ l.label }}
-              </a>
-            </div>
-          </article>
-        </div>
-      </template>
+      <p v-if="isEmpty(res.projects)" class="empty-note">New projects are on the way — check back soon.</p>
     </section>
 
     <!-- ───────────── EXPERIENCE ───────────── -->
@@ -772,7 +694,7 @@ const showWaking = computed(() =>
 )
 
 // ── Reorder state (editor only; declared here because the view models read it) ──
-// List keys: projects | activities (case studies) | timeline (work + community) | education
+// List keys: projects | activities (E-Portfolio table) | timeline (work + community) | education
 const ORDER_LISTS = ['projects', 'activities', 'timeline', 'education']
 const reorder = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, false])))
 const orderOverride = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, null])))
@@ -919,7 +841,7 @@ const editorCollection = ref('projects')
 const editorItem = shallowRef(null)
 
 // Editor collection → the res keys to re-fetch, the section to fall back on, the "Add" button
-const EDITOR_SECTION = { projects: 'projects', activities: 'projects', work: 'experience', community: 'experience', skills: 'skills', education: 'education' }
+const EDITOR_SECTION = { projects: 'projects', activities: 'activities', work: 'experience', community: 'experience', skills: 'skills', education: 'education' }
 const ADD_BUTTON_ID = { projects: 'add-projects', activities: 'add-activities', work: 'add-work', community: 'add-community', skills: 'add-skills', education: 'add-education' }
 // Which reorderable lists show each collection
 const LISTS_FOR = { projects: ['projects'], activities: ['activities'], work: ['timeline'], community: ['timeline'], education: ['education'], skills: [] }
@@ -1015,7 +937,7 @@ function itemName(listKey, key){
   const x = listItems(listKey).find((it) => it.sortKey === key)
   if(!x) return 'item'
   if(listKey === 'projects') return x.project_name || 'project'
-  if(listKey === 'activities') return x.activity_name || 'case study'
+  if(listKey === 'activities') return x.activity_name || 'activity'
   if(listKey === 'timeline') return x.title || x.org || 'experience'
   return x.institute_name || 'education'
 }
@@ -1216,7 +1138,7 @@ function jump(id){
   }
 }
 
-const SPY_IDS = ['about', 'projects', 'experience', 'skills', 'contact']
+const SPY_IDS = ['about', 'projects', 'experience', 'activities', 'skills', 'contact']
 let spy = null
 // Section whose top has passed the middle band of the viewport
 function currentSection(){
@@ -1536,7 +1458,7 @@ onBeforeUnmount(() => {
 .value-card p{ margin: 0; color: var(--text-secondary); line-height: 1.6; }
 .value-example{ margin-top: 10px !important; font-size: .95rem; }
 
-/* ── Cards (projects / case studies) ── */
+/* ── Cards (projects / activities) ── */
 .project-grid, .case-grid{
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));

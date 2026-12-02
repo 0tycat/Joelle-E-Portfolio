@@ -877,6 +877,36 @@ def delete_project_file(proj_id, file_index):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+# A reflection (e_portfolio row) can be attached to one project / experience
+# entry. Stored as "<collection>:<id>" in e_portfolio.linked_entry, e.g. "work:6".
+# Needs backend/migrations/2026-12-02_reflection_links.sql.
+LINKABLE_COLLECTIONS = ('work', 'community', 'projects')
+
+def normalize_linked_entry(value):
+    """Return (clean_value, error). '' / None -> (None, None) = not linked."""
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, 'linked_entry must be a string like "work:6"'
+    value = value.strip()
+    if value == '':
+        return None, None
+    collection, sep, raw_id = value.partition(':')
+    if not sep or collection not in LINKABLE_COLLECTIONS or not (raw_id.isascii() and raw_id.isdigit()):
+        return None, 'linked_entry must look like "work:6", "community:3" or "projects:2"'
+    return f'{collection}:{int(raw_id)}', None
+
+LINK_MIGRATION_MESSAGE = (
+    "Linking reflections isn't set up yet: run backend/migrations/2026-12-02_reflection_links.sql "
+    "in the Supabase SQL editor."
+)
+
+def _link_column_missing(error):
+    lowered = str(error).lower()
+    return 'linked_entry' in lowered and (
+        'does not exist' in lowered or 'schema cache' in lowered or 'column' in lowered
+    )
+
 # E-Portfolio activities endpoint
 @app.route('/api/e-portfolio', methods=['GET'])
 def get_e_portfolio():
@@ -925,9 +955,19 @@ def create_e_portfolio():
         # Remove None values
         new_item = {k: v for k, v in new_item.items() if v is not None}
 
+        # Only sent by the new editor, so older clients keep working before the migration runs
+        if 'linked_entry' in data:
+            linked, link_error = normalize_linked_entry(data.get('linked_entry'))
+            if link_error:
+                return jsonify({'error': link_error}), 400
+            if linked is not None:
+                new_item['linked_entry'] = linked
+
         response = supabase.table('e_portfolio').insert(new_item).execute()
         return jsonify({'data': response.data, 'message': 'E-portfolio activity created'}), 201
     except Exception as e:
+        if _link_column_missing(e):
+            return jsonify({'error': LINK_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Update e-portfolio activity
@@ -952,6 +992,12 @@ def update_e_portfolio(item_id):
                     value = None
                 update_data[key] = value
 
+        if 'linked_entry' in data:
+            linked, link_error = normalize_linked_entry(data.get('linked_entry'))
+            if link_error:
+                return jsonify({'error': link_error}), 400
+            update_data['linked_entry'] = linked  # None clears the link
+
         if not update_data:
             return jsonify({'error': 'No fields to update'}), 400
 
@@ -960,6 +1006,8 @@ def update_e_portfolio(item_id):
             return jsonify({'data': response.data, 'message': 'E-portfolio activity updated'}), 200
         return jsonify({'error': 'E-portfolio activity not found'}), 404
     except Exception as e:
+        if _link_column_missing(e):
+            return jsonify({'error': LINK_MIGRATION_MESSAGE}), 409
         return jsonify({'error': str(e)}), 500
 
 # Delete e-portfolio activity

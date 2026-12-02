@@ -87,6 +87,7 @@ const sections = [
   { id: 'about', label: 'About' },
   { id: 'projects', label: 'Projects' },
   { id: 'experience', label: 'Experience' },
+  { id: 'activities', label: 'Activities' },
   { id: 'skills', label: 'Skills' },
   { id: 'contact', label: 'Contact' }
 ]
@@ -324,8 +325,15 @@ onBeforeUnmount(() => {
   border-radius: 2px;
 }
 
-/* Mobile */
-@media (max-width: 860px) {
+/* Mid widths: six section links + editor controls only fit with tighter spacing */
+@media (min-width: 961px) and (max-width: 1100px) {
+  .brand-tagline { display: none; }
+  .nav-link { padding: 8px 9px; }
+  .nav-link.active::after { left: 9px; right: 9px; }
+}
+
+/* Mobile / tablet: hamburger menu */
+@media (max-width: 960px) {
   .navbar-toggle { display: flex; }
   .brand-tagline { display: none; }
 
