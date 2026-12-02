@@ -32,7 +32,14 @@
             </button>
           </header>
 
-          <form :id="`${uid}-form`" ref="bodyRef" class="ee-body" novalidate @submit.prevent="save">
+          <form :id="`${uid}-form`" ref="bodyRef" class="ee-body" novalidate @submit.prevent="save()">
+            <p v-if="!isNew && archived" class="ee-archived-note">
+              <i class="fas fa-box-archive" aria-hidden="true"></i>
+              <span>
+                <strong>Archived — hidden from visitors.</strong>
+                Only you can see it while signed in. Choose Unarchive to show it on the site again.
+              </span>
+            </p>
             <p class="ee-required-note"><span aria-hidden="true">*</span> Required</p>
 
             <div class="ee-grid">
@@ -74,7 +81,7 @@
                     :aria-describedby="describedBy(f)"
                     :disabled="busy || optionState[f.key]?.loading"
                   >
-                    <option value="" :disabled="!!f.required">
+                    <option v-if="!hasBlankOption(f)" value="" :disabled="!!f.required">
                       {{ optionState[f.key]?.loading ? 'Loading…' : (f.placeholder || 'Choose…') }}
                     </option>
                     <option v-for="o in optionsFor(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -193,6 +200,18 @@
               >
                 <i class="fas fa-trash" aria-hidden="true"></i> Delete
               </button>
+              <!-- Saves straight away (together with any unsaved edits); the editor stays open -->
+              <button
+                v-if="!isNew"
+                type="button"
+                class="ee-btn ee-btn-ghost ee-btn-archive"
+                :aria-disabled="busy ? 'true' : undefined"
+                @click="toggleArchived"
+              >
+                <span v-if="archiving" class="ee-spinner" aria-hidden="true"></span>
+                <i v-else :class="archived ? 'fas fa-box-open' : 'fas fa-box-archive'" aria-hidden="true"></i>
+                {{ archiveLabel }}
+              </button>
               <div class="ee-foot-actions">
                 <button type="button" class="ee-btn ee-btn-ghost" :disabled="busy" @click="requestClose">Cancel</button>
                 <button type="submit" :form="`${uid}-form`" class="ee-btn ee-btn-primary" :aria-disabled="busy ? 'true' : undefined">
@@ -201,6 +220,8 @@
                 </button>
               </div>
             </template>
+            <!-- Always rendered so screen readers announce archive / unarchive results -->
+            <p class="ee-foot-status" role="status" aria-live="polite">{{ archiveStatus }}</p>
           </footer>
         </div>
       </div>
@@ -227,10 +248,14 @@ const props = defineProps({
   // Key of COLLECTIONS: projects | activities | work | community | education | skills
   collection: { type: String, default: 'projects' },
   // Row to edit (needs at least `id` + the schema fields); null = create a new entry
-  item: { type: Object, default: null }
+  item: { type: Object, default: null },
+  // New entries only: starting values for schema fields, e.g. { linked_entry: 'work:6' }.
+  // They count as the untouched state, so closing without typing doesn't ask to discard.
+  initial: { type: Object, default: null }
 })
-// saved:   { collection, id, partial? }  — partial: true when the row was written but a later
-//          step (logo/files) failed and the editor was then closed
+// saved:   { collection, id, partial?, keepOpen? }  — partial: true when the row was written but a
+//          later step (logo/files) failed and the editor was then closed; keepOpen: true after
+//          Archive / Unarchive (refresh the page behind, but leave the editor open)
 // deleted: { collection, id }
 const emit = defineEmits(['close', 'saved', 'deleted'])
 
@@ -251,6 +276,9 @@ const confirmDelete = ref(false)
 const currentId = ref(null)       // id being edited (also set right after a create)
 const partialSaved = ref(false)   // row written, but a later step failed
 const baseline = ref('')          // normalised payload JSON of the last saved/loaded values
+const archived = ref(false)       // row's archived flag (hidden from visitors when true)
+const archiving = ref(false)
+const archiveStatus = ref('')     // short confirmation for the footer's live region
 let originalRow = null
 
 const logoCurrent = ref('')
@@ -269,7 +297,7 @@ const bodyRef = ref(null)
 const deleteBtnRef = ref(null)
 const keepBtnRef = ref(null)
 
-const busy = computed(() => saving.value || deleting.value)
+const busy = computed(() => saving.value || deleting.value || archiving.value)
 const isNew = computed(() => currentId.value == null)
 const heading = computed(() => `${isNew.value ? 'Add' : 'Edit'} ${schema.value?.singular || 'entry'}`)
 const entryName = computed(() => {
@@ -285,6 +313,12 @@ const isDirty = computed(() =>
   !!logoFile.value || logoRemoved.value ||
   removedFiles.value.length > 0 || queuedFiles.value.length > 0
 )
+const archiveLabel = computed(() => {
+  if(archiving.value) return archived.value ? 'Unarchiving…' : 'Archiving…'
+  // Unsaved edits go out with the archive change (see toggleArchived), so say so
+  if(isDirty.value) return archived.value ? 'Save & unarchive' : 'Save & archive'
+  return archived.value ? 'Unarchive' : 'Archive'
+})
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function fieldId(key){ return `${uid}-${key}` }
@@ -362,7 +396,8 @@ function init(){
 
   clearObject(form)
   clearObject(errors)
-  for(const f of fields.value) form[f.key] = toFormValue(f, item?.[f.key])
+  const start = item || props.initial
+  for(const f of fields.value) form[f.key] = toFormValue(f, start?.[f.key])
   resetBaseline()
 
   formError.value = ''
@@ -372,6 +407,9 @@ function init(){
   deleting.value = false
   confirmDelete.value = false
   partialSaved.value = false
+  archived.value = item?.archived === true
+  archiving.value = false
+  archiveStatus.value = ''
 
   logoFile.value = null
   logoRemoved.value = false
@@ -407,15 +445,16 @@ async function loadFullRow({ files, logo }){
   try{
     const row = await fetchEntry(s.apiCollection, id)
     if(token !== loadToken || !props.open) return
-    if(saving.value || seq !== saveSeq){
+    if(saving.value || archiving.value || seq !== saveSeq){
       // A save ran meanwhile, so this row may be stale. Keep the loading state
       // (adding files stays blocked) and fetch again once the save is over.
       deferred = true
-      if(saving.value) pendingReload = { files, logo }
+      if(saving.value || archiving.value) pendingReload = { files, logo }
       else loadFullRow({ files, logo })
       return
     }
     originalRow = { ...(originalRow || {}), ...row }
+    archived.value = row?.archived === true
     if(files) storedFiles.value = parseStoredFiles(row?.[s.fileKey])
     if(s.logo && !logoFile.value && !logoRemoved.value) logoCurrent.value = logoSrc(row?.[s.logoKey])
     // The cached row may be stale: take the live values unless the user already started typing
@@ -446,7 +485,8 @@ async function loadOptions(retry = false){
     }
     if(typeof f.options !== 'function') continue
     const prev = optionState[f.key]
-    if(prev?.items?.length && !retry) continue
+    // `fresh` loaders run on every open (their choices change, e.g. the list of entries)
+    if(prev?.items?.length && !retry && !f.fresh) continue
     optionState[f.key] = { loading: true, error: '', items: prev?.items || [] }
     try{
       const items = await f.options()
@@ -466,6 +506,10 @@ function optionsFor(f){
     return [{ value: String(v), label }, ...items]
   }
   return items
+}
+// A loader may offer its own '' choice (e.g. "Not linked"); then the generic placeholder is dropped
+function hasBlankOption(f){
+  return (optionState[f.key]?.items || []).some((o) => String(o.value) === '')
 }
 
 // ── Validation ───────────────────────────────────────────────────────────────
@@ -545,10 +589,13 @@ function onBulletBlur(f){
 }
 
 // ── Save ─────────────────────────────────────────────────────────────────────
-async function save(){
+// extra: non-form fields to write with an EXISTING entry's details in the same PUT
+// (only { archived } from toggleArchived). When given, the editor stays open afterwards.
+async function save(extra = null){
   if(busy.value || !schema.value) return
   formError.value = ''
   sessionExpired.value = false
+  archiveStatus.value = ''
   const bad = validate()
   if(bad){
     focusField(bad)
@@ -561,6 +608,7 @@ async function save(){
   saving.value = true
   savingStep.value = 'Saving…'
   let step = 'details'
+  const uploaded = { files: false, logo: false }
   try{
     const payload = normalise(form)
     let id = currentId.value
@@ -578,9 +626,11 @@ async function save(){
       for(const [k, v] of Object.entries(payload)){
         if(JSON.stringify(v) !== JSON.stringify(before[k])) changes[k] = v
       }
+      if(extra) Object.assign(changes, extra)
       if(Object.keys(changes).length){
         await updateEntry(api, id, changes)
         partialSaved.value = true
+        if(typeof extra?.archived === 'boolean') setArchivedState(extra.archived)
       }
     }
     resetBaseline()
@@ -592,6 +642,7 @@ async function save(){
         savingStep.value = 'Uploading logo…'
         await uploadEntryLogo(api, id, logoFile.value)
         logoFile.value = null
+        uploaded.logo = true
       } else {
         savingStep.value = 'Removing logo…'
         await clearEntryLogo(api, id)
@@ -621,12 +672,23 @@ async function save(){
       removedFiles.value = []
       queuedFiles.value = []
       partialSaved.value = true
+      uploaded.files = true
     }
 
     partialSaved.value = false
     saving.value = false
     savingStep.value = ''
-    emit('saved', { collection: props.collection, id })
+    if(extra && (uploaded.files || uploaded.logo)){
+      // The editor stays open, but storedFiles / logoCurrent don't include what was
+      // just uploaded. Re-read the live row (runs from `finally`, once saving is
+      // over) so a later save doesn't send a stale file list and drop the new files.
+      pendingReload = {
+        files: uploaded.files || !!pendingReload?.files,
+        logo: uploaded.logo || !!pendingReload?.logo,
+      }
+    }
+    if(typeof extra?.archived === 'boolean') archiveStatus.value = `Changes saved. ${archiveMessage(extra.archived)}`
+    emit('saved', { collection: props.collection, id, ...(extra ? { keepOpen: true } : {}) })
   }catch(err){
     const msg = friendlyMessage(err)
     sessionExpired.value = err?.message === SESSION_EXPIRED_MSG
@@ -639,11 +701,57 @@ async function save(){
   }finally{
     saving.value = false
     savingStep.value = ''
-    if(pendingReload){
-      const again = pendingReload
-      pendingReload = null
-      if(props.open && currentId.value != null) loadFullRow(again)
-    }
+    runPendingReload()
+  }
+}
+
+function runPendingReload(){
+  if(!pendingReload) return
+  const again = pendingReload
+  pendingReload = null
+  if(props.open && currentId.value != null) loadFullRow(again)
+}
+
+// ── Archive / unarchive (existing entries) ───────────────────────────────────
+// Archived rows stay in the database; the API just stops sending them to visitors.
+function setArchivedState(value){
+  archived.value = value
+  originalRow = { ...(originalRow || {}), archived: value }
+}
+function archiveMessage(value){
+  const what = schema.value?.singular || 'entry'
+  return value
+    ? `Archived. Visitors can no longer see this ${what}.`
+    : `Unarchived. This ${what} is visible to visitors again.`
+}
+
+async function toggleArchived(){
+  if(busy.value || isNew.value || !schema.value) return
+  const next = !archived.value
+  // Unsaved edits are never silently dropped: they go out in the same request
+  // (the button says "Save & archive"), through the normal save and its validation
+  if(isDirty.value) return save({ archived: next })
+
+  formError.value = ''
+  sessionExpired.value = false
+  archiveStatus.value = ''
+  archiving.value = true
+  saveSeq++ // a row load still in flight is now stale (see loadFullRow)
+  const id = currentId.value
+  try{
+    await updateEntry(schema.value.apiCollection, id, { archived: next })
+    setArchivedState(next)
+    archiveStatus.value = archiveMessage(next)
+    emit('saved', { collection: props.collection, id, keepOpen: true })
+  }catch(err){
+    // e.g. 409 "Archiving isn't set up yet: run …" is shown as the server wrote it
+    sessionExpired.value = err?.message === SESSION_EXPIRED_MSG
+    formError.value = `Couldn’t ${next ? 'archive' : 'unarchive'}: ${friendlyMessage(err)}`
+    await nextTick()
+    bodyRef.value?.querySelector('.ee-alert')?.scrollIntoView({ block: 'nearest' })
+  }finally{
+    archiving.value = false
+    runPendingReload()
   }
 }
 
@@ -752,7 +860,8 @@ function onKeydown(e){
 
 function focusFirst(){
   const target =
-    bodyRef.value?.querySelector('input:not([type="hidden"]):not([tabindex="-1"]), textarea, select') ||
+    // Skip disabled fields (a select is disabled while its choices load)
+    bodyRef.value?.querySelector('input:not([type="hidden"]):not([tabindex="-1"]):not([disabled]), textarea:not([disabled]), select:not([disabled])') ||
     dialogRef.value
   target?.focus({ preventScroll: true })
 }
@@ -906,6 +1015,22 @@ onBeforeUnmount(() => {
 }
 .ee-required-note { margin: 0 0 12px; font-size: .8rem; color: var(--muted); }
 .ee-required-note span, .ee-req { color: var(--danger-text); }
+
+/* Editing an archived entry */
+.ee-archived-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--muted);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: .9rem;
+  line-height: 1.5;
+}
+.ee-archived-note > i { margin-top: 4px; color: var(--muted); }
 
 .ee-grid {
   display: grid;
@@ -1068,6 +1193,26 @@ onBeforeUnmount(() => {
 .ee-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-text) 12%, transparent); }
 .ee-btn-danger-solid { background: var(--danger-text); color: var(--bg-primary); }
 .ee-btn-danger-solid:hover:not(:disabled):not([aria-disabled="true"]) { filter: brightness(1.08); transform: translateY(-1px); }
+.ee-btn-archive { padding-left: 14px; padding-right: 14px; }
+
+/* Archive / unarchive confirmation: its own line when shown, visually hidden (but still
+   announced) while empty */
+.ee-foot-status {
+  flex: 1 1 100%;
+  order: 3;
+  margin: 0;
+  font-size: .88rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+.ee-foot-status:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
 
 .ee-spinner {
   width: 16px;
@@ -1108,7 +1253,8 @@ onBeforeUnmount(() => {
   .ee-field.is-half { grid-column: 1 / -1; }
   .ee-foot-actions { width: 100%; }
   .ee-foot-actions .ee-btn { flex: 1 1 0; }
-  .ee-foot:not(.is-confirming) .ee-btn-danger { order: 2; width: 100%; }
+  .ee-foot:not(.is-confirming) .ee-btn-danger,
+  .ee-foot:not(.is-confirming) .ee-btn-archive { order: 2; flex: 1 1 0; }
   .ee-confirm-text { flex-basis: 100%; }
 }
 </style>

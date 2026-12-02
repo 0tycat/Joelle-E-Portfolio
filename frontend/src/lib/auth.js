@@ -21,7 +21,24 @@ function setAccessToken(token){
   window.dispatchEvent(new CustomEvent('auth:changed', { detail: { authed: !!token } }))
 }
 
+// Public GET responses are cached in localStorage (lib/api.js getCached). While signed in
+// they include archived rows, so they're cached under this separate prefix and dropped on
+// sign-out: a signed-out visitor on this browser must never be shown them.
+export const EDITOR_CACHE_PREFIX = 'portfolio-cache:v1:editor:'
+
+function clearEditorCache(){
+  try{
+    const keys = []
+    for(let i = 0; i < localStorage.length; i++){
+      const k = localStorage.key(i)
+      if(k && k.startsWith(EDITOR_CACHE_PREFIX)) keys.push(k)
+    }
+    keys.forEach((k) => localStorage.removeItem(k))
+  }catch{ /* storage blocked: nothing was cached either */ }
+}
+
 export function clearAuth(){
+  clearEditorCache()
   setAccessToken(null)
   localStorage.removeItem('refresh_token')
 }

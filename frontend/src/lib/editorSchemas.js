@@ -4,6 +4,7 @@
 // Field: { key, label, type: 'text'|'textarea'|'date'|'url'|'select', required?,
 //          placeholder?, help?, rows?, bullets? (textarea: one "• " point per line),
 //          suggestions? (text: datalist values), options? (select: [{value,label}] or async loader),
+//          fresh? (select: re-run the loader every time the editor opens; a '' option replaces the placeholder),
 //          cast? ('int' for numeric selects), half? (lay out two-up on wide screens) }
 import { fetchJson } from './api.js'
 
@@ -21,6 +22,26 @@ export function loadProficiencyOptions(){
       .catch((err) => { profLevelsPromise = null; throw err })
   }
   return profLevelsPromise
+}
+
+// Choices for a reflection's "Reflection on" field: every work, community and project entry,
+// as "work:6" / "community:3" / "projects:2" (e_portfolio.linked_entry). Not cached: entries
+// get added and renamed, so the editor re-runs this each time it opens (field.fresh).
+const newestFirst = (a, b) => String(b.start_date || '').localeCompare(String(a.start_date || ''))
+export async function loadLinkTargetOptions(){
+  const [work, community, projects] = await Promise.all(
+    ['/api/work', '/api/community', '/api/projects'].map((path) =>
+      fetchJson(path).then((rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && r.id != null).sort(newestFirst)))
+  )
+  const both = (a, b) => [a, b].filter(Boolean).join(' — ')
+  // Archived entries are only listed for the signed-in editor; visitors can't see them (or their reflections)
+  const tag = (r) => (r.archived === true ? ' (archived)' : '')
+  return [
+    { value: '', label: 'Not linked (hidden from visitors)' },
+    ...work.map((r) => ({ value: `work:${r.id}`, label: `Work · ${both(r.role, r.company_name) || `Entry ${r.id}`}${tag(r)}` })),
+    ...community.map((r) => ({ value: `community:${r.id}`, label: `Community · ${both(r.role, r.programme_name) || `Entry ${r.id}`}${tag(r)}` })),
+    ...projects.map((r) => ({ value: `projects:${r.id}`, label: `Project · ${r.project_name || `Entry ${r.id}`}${tag(r)}` }))
+  ]
 }
 
 export const COLLECTIONS = {
@@ -47,21 +68,22 @@ export const COLLECTIONS = {
 
   activities: {
     apiCollection: 'e-portfolio',
-    singular: 'activity',
-    title: 'Activity',
+    singular: 'reflection',
+    title: 'Reflection',
     logo: false,
     files: true,
     // Needs backend/migrations/2026-12-01_ordering.sql (renames the misspelt
     // "artefects_evidence_files" column) before files show up here.
     fileKey: 'artefacts_evidence_files',
-    displayName: (row) => row?.activity_name || 'Untitled activity',
+    displayName: (row) => row?.activity_name || 'Untitled reflection',
     fields: [
-      { key: 'activity_name', label: 'Activity name', type: 'text', required: true, placeholder: 'e.g. Hackathon 2025' },
+      { key: 'linked_entry', label: 'Reflection on', type: 'select', options: loadLinkTargetOptions, fresh: true, help: 'Visitors see this reflection as a “Read my reflection” button on the chosen card. Leave as “Not linked” to hide it.' },
+      { key: 'activity_name', label: 'Reflection title', type: 'text', required: true, placeholder: 'e.g. Hackathon 2025' },
       { key: 'activity_type', label: 'Type', type: 'text', half: true, placeholder: 'e.g. Academic project', suggestions: ['Academic project', 'Module assignment', 'Competition', 'Hackathon', 'Workshop', 'Certification', 'Community service', 'Leadership', 'Internship'] },
       { key: 'organisation_module', label: 'Organisation or module', type: 'text', half: true, placeholder: 'e.g. IT3010 Data Visualisation' },
       { key: 'start_date', label: 'Start date', type: 'date', half: true },
       { key: 'finish_date', label: 'End date (leave empty if ongoing)', type: 'date', half: true },
-      { key: 'description', label: 'Purpose and context — one point per line', type: 'textarea', bullets: true, rows: 3, placeholder: '• Why this activity happened', help: BULLET_HELP },
+      { key: 'description', label: 'Purpose and context — one point per line', type: 'textarea', bullets: true, rows: 3, placeholder: '• Why this happened and what it was for', help: BULLET_HELP },
       { key: 'what_i_did', label: 'What I did — one point per line', type: 'textarea', bullets: true, rows: 3, placeholder: '• Your contribution' },
       { key: 'skills_tools_acquired', label: 'Skills and tools — one point per line', type: 'textarea', bullets: true, rows: 3, placeholder: '• Python' },
       { key: 'takeaways', label: 'What I learned — one point per line', type: 'textarea', bullets: true, rows: 3, placeholder: '• Key takeaway' },

@@ -14,7 +14,7 @@ const routes = [
   // Old URLs → matching section of the one-pager (keeps previously shared links / bookmarks working)
   { path: '/resume', redirect: { path: '/', hash: '#experience' } },
   { path: '/projects', redirect: { path: '/', hash: '#projects' } },
-  { path: '/activities', redirect: { path: '/', hash: '#activities' } },
+  { path: '/activities', redirect: { path: '/', hash: '#experience' } },
   { path: '/portfolio', redirect: '/' },
   { path: '/experience', redirect: { path: '/', hash: '#experience' } },
   { path: '/community', redirect: { path: '/', hash: '#experience' } },

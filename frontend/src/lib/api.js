@@ -1,4 +1,4 @@
-import { tryRefreshToken, clearAuth } from './auth.js'
+import { tryRefreshToken, clearAuth, EDITOR_CACHE_PREFIX } from './auth.js'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
@@ -63,17 +63,27 @@ export async function apiGet(path){
 // 30–60s to wake. getCached() implements stale-while-revalidate:
 //   • `cached` — the last good response saved in localStorage (or null), shown instantly
 //   • `fresh`  — a promise for the live response (with a timeout), which refreshes the cache
+// While signed in, responses include archived rows (editor only), so they are cached under
+// EDITOR_CACHE_PREFIX instead, which a signed-out visit never reads and clearAuth() deletes.
 const CACHE_PREFIX = 'portfolio-cache:v1:'
 
-function readCache(path){
+function signedIn(){
+  try{ return !!localStorage.getItem('access_token') }catch{ return false }
+}
+
+function cacheKey(path, editor){ return (editor ? EDITOR_CACHE_PREFIX : CACHE_PREFIX) + path }
+
+function readCache(path, editor){
   try{
-    const raw = localStorage.getItem(CACHE_PREFIX + path)
+    // An editor with nothing cached yet may briefly see the public copy (it has no archived rows)
+    const raw = localStorage.getItem(cacheKey(path, editor)) ||
+      (editor ? localStorage.getItem(cacheKey(path, false)) : null)
     return raw ? JSON.parse(raw) : null
   }catch{ return null }
 }
 
-function writeCache(path, data){
-  try{ localStorage.setItem(CACHE_PREFIX + path, JSON.stringify({ data, ts: Date.now() })) }
+function writeCache(path, data, editor){
+  try{ localStorage.setItem(cacheKey(path, editor), JSON.stringify({ data, ts: Date.now() })) }
   catch{ /* quota exceeded / storage blocked — caching is only a nicety */ }
 }
 
@@ -90,13 +100,29 @@ export async function fetchJson(path, { timeoutMs = 70000 } = {}){
 }
 
 export function getCached(path, { transform = (d) => d, timeoutMs } = {}){
-  const hit = readCache(path)
+  const editor = signedIn()
+  const hit = readCache(path, editor)
   const fresh = fetchJson(path, { timeoutMs }).then((raw) => {
     const data = transform(raw)
-    writeCache(path, data)
+    // Signed in or out while this was loading: don't file the answer under the other mode's key
+    if(signedIn() === editor) writeCache(path, data, editor)
     return data
   })
   return { cached: hit ? hit.data : null, fresh }
+}
+
+// Editor-only reads (the editor pop-up). Goes through authedFetch so a nearly expired token
+// is refreshed first: the API only includes archived rows for a valid editor token.
+async function editorGetJson(path, { timeoutMs = 70000 } = {}){
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try{
+    const res = await authedFetch(`${API_URL}${path}`, { signal: controller.signal })
+    if(!res.ok) throw await failure(res)
+    return await res.json()
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export async function apiPost(path, body){
@@ -327,10 +353,11 @@ export function newIdFrom(response){
 
 // Fetch one full row, including file blobs and logos (the public page strips/caches
 // those). e-portfolio has a per-item GET; the others only have list endpoints.
+// Archived rows are only returned to a signed-in editor (hence editorGetJson).
 export async function fetchEntry(collection, id){
   const base = collectionPath(collection)
-  if(collection === 'e-portfolio') return fetchJson(`${base}/${id}`)
-  const rows = await fetchJson(base)
+  if(collection === 'e-portfolio') return editorGetJson(`${base}/${id}`)
+  const rows = await editorGetJson(base)
   const row = Array.isArray(rows) ? rows.find((r) => String(r?.id) === String(id)) : null
   if(!row) throw new Error('This entry could not be found. It may have been deleted.')
   return row

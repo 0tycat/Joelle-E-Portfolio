@@ -125,7 +125,7 @@
           v-for="(p, i) in shownProjects"
           :key="p.id ?? i"
           class="project-card"
-          :class="{ featured: i === 0 && projectCards.length > 2 && !reorder.projects, editable: isAuthed }"
+          :class="{ featured: p.sortKey === featuredProjectKey && !reorder.projects, editable: isAuthed, 'is-archived': p.archived }"
           :data-sort-key="p.sortKey"
           :data-entry="`projects:${p.id}`"
           v-reveal
@@ -146,6 +146,9 @@
             title="Edit"
             @click="openEditor('projects', p.id)"
           ><i class="fas fa-pen" aria-hidden="true"></i></button>
+          <span v-if="p.archived" class="archived-pill">
+            <i class="fas fa-box-archive" aria-hidden="true"></i> Archived<span class="visually-hidden"> (hidden from visitors)</span>
+          </span>
           <p class="card-kicker">{{ dateRange(p.start_date, p.end_date, false) }}</p>
           <h3>{{ p.project_name }}</h3>
           <RichText v-if="p.description" :text="p.description" class="card-body" />
@@ -166,13 +169,37 @@
             </div>
           </details>
 
-          <div v-if="!reorder.projects && (isUrl(p.url) || isUrl(p.video_demo))" class="card-links">
+          <div
+            v-if="!reorder.projects && (isUrl(p.url) || isUrl(p.video_demo) || reflectionsFor(p.entryKey).length || canAddReflection(p.entryKey))"
+            class="card-links"
+          >
+            <button
+              v-if="reflectionsFor(p.entryKey).length"
+              type="button"
+              class="reflect-btn"
+              :data-reflection="p.entryKey"
+              :aria-label="reflectAria(p.entryKey, p.project_name || 'this project')"
+              @click="openReflections(p.entryKey, p.project_name || 'Project', $event)"
+            >
+              <i class="fas fa-book-open" aria-hidden="true"></i> {{ readLabel(p.entryKey) }}
+              <span v-if="archivedReflectionNote(p.entryKey)" class="archived-pill archived-pill-sm" aria-hidden="true">
+                <i class="fas fa-box-archive"></i> {{ archivedReflectionNote(p.entryKey) }}
+              </span>
+            </button>
             <a v-if="isUrl(p.url)" :href="p.url" target="_blank" rel="noopener noreferrer">
               <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i> View project
             </a>
             <a v-if="isUrl(p.video_demo)" :href="p.video_demo" target="_blank" rel="noopener noreferrer">
               <i class="fas fa-circle-play" aria-hidden="true"></i> Watch demo
             </a>
+            <button
+              v-if="canAddReflection(p.entryKey)"
+              type="button"
+              class="add-reflect-btn"
+              :data-add-reflection="p.entryKey"
+              :aria-label="`Add reflection on ${p.project_name || 'this project'}`"
+              @click="addReflection(p.entryKey)"
+            ><i class="fas fa-plus" aria-hidden="true"></i> Add reflection</button>
           </div>
         </article>
       </div>
@@ -227,6 +254,7 @@
           v-for="(item, i) in shownTimeline"
           :key="item.key"
           class="timeline-item"
+          :class="{ 'is-archived': item.archived }"
           :data-sort-key="item.sortKey"
           :data-entry="`${item.api}:${item.id}`"
           v-reveal
@@ -252,6 +280,9 @@
               title="Edit"
               @click="openEditor(item.api, item.id)"
             ><i class="fas fa-pen" aria-hidden="true"></i></button>
+            <span v-if="item.archived" class="archived-pill">
+              <i class="fas fa-box-archive" aria-hidden="true"></i> Archived<span class="visually-hidden"> (hidden from visitors)</span>
+            </span>
             <p class="card-kicker">
               <time :datetime="item.start || undefined">{{ dateRange(item.start, item.end) }}</time>
               <span class="pill" :class="{ 'pill-alt': item.kind !== 'Work' }">{{ item.kind }}</span>
@@ -259,6 +290,29 @@
             <h3>{{ item.title }}</h3>
             <p v-if="item.org" class="timeline-org">{{ item.org }}</p>
             <RichText v-if="item.description" :text="item.description" class="card-body" />
+            <div v-if="!reorder.timeline && (reflectionsFor(item.entryKey).length || canAddReflection(item.entryKey))" class="card-links">
+              <button
+                v-if="reflectionsFor(item.entryKey).length"
+                type="button"
+                class="reflect-btn"
+                :data-reflection="item.entryKey"
+                :aria-label="reflectAria(item.entryKey, item.title || item.org || 'this experience')"
+                @click="openReflections(item.entryKey, [item.title, item.org].filter(Boolean).join(' · ') || item.kind, $event)"
+              >
+                <i class="fas fa-book-open" aria-hidden="true"></i> {{ readLabel(item.entryKey) }}
+                <span v-if="archivedReflectionNote(item.entryKey)" class="archived-pill archived-pill-sm" aria-hidden="true">
+                  <i class="fas fa-box-archive"></i> {{ archivedReflectionNote(item.entryKey) }}
+                </span>
+              </button>
+              <button
+                v-else
+                type="button"
+                class="add-reflect-btn"
+                :data-add-reflection="item.entryKey"
+                :aria-label="`Add reflection on ${item.title || item.org || 'this experience'}`"
+                @click="addReflection(item.entryKey)"
+              ><i class="fas fa-plus" aria-hidden="true"></i> Add reflection</button>
+            </div>
           </div>
         </li>
       </ol>
@@ -272,6 +326,30 @@
         <i :class="showAllExperience ? 'fas fa-chevron-up' : 'fas fa-chevron-down'" aria-hidden="true"></i>
       </button>
       <p v-if="experienceEmpty" class="empty-note">Experience details are being updated — check back soon.</p>
+
+      <!-- Editor only: reflections that aren't attached to any card (visitors never see these) -->
+      <div v-if="isAuthed && unlinkedReflections.length" class="unlinked-panel" v-reveal>
+        <h3 id="unlinked-title" class="unlinked-title">
+          <i class="fas fa-link-slash" aria-hidden="true"></i> Unlinked reflections
+        </h3>
+        <p class="unlinked-hint">Visitors can't see these until you choose what each one is a reflection on.</p>
+        <ul class="unlinked-list" aria-labelledby="unlinked-title">
+          <li v-for="r in unlinkedReflections" :key="r.id" :data-entry="`activities:${r.id}`">
+            <span class="unlinked-name">
+              {{ r.activity_name || 'Untitled reflection' }}
+              <span v-if="isArchived(r)" class="archived-pill archived-pill-sm">
+                <i class="fas fa-box-archive" aria-hidden="true"></i> Archived
+              </span>
+            </span>
+            <button
+              type="button"
+              class="ed-btn"
+              :aria-label="`Edit reflection ${r.activity_name || 'Untitled reflection'}`"
+              @click="openEditor('activities', r.id)"
+            ><i class="fas fa-pen" aria-hidden="true"></i> Edit</button>
+          </li>
+        </ul>
+      </div>
     </section>
 
     <!-- ───────────── SKILLS + EDUCATION ───────────── -->
@@ -294,16 +372,20 @@
             <li
               v-for="s in g.items"
               :key="s.id ?? s.skill_name"
-              :class="{ 'chip-editable': isAuthed && s.id != null }"
+              :class="{ 'chip-editable': isAuthed && s.id != null, 'chip-archived': isArchived(s) }"
               :data-entry="isAuthed ? `skills:${s.id}` : null"
             >
               <button
                 v-if="isAuthed && s.id != null"
                 type="button"
                 class="chip-btn"
-                :aria-label="`Edit skill ${s.skill_name}`"
+                :aria-label="`Edit skill ${s.skill_name}${isArchived(s) ? ' (archived, hidden from visitors)' : ''}`"
                 @click="openEditor('skills', s.id)"
-              >{{ s.skill_name }} <i class="fas fa-pen" aria-hidden="true"></i></button>
+              >
+                {{ s.skill_name }}
+                <span v-if="isArchived(s)" class="archived-pill archived-pill-sm" aria-hidden="true"><i class="fas fa-box-archive"></i> Archived</span>
+                <i class="fas fa-pen" aria-hidden="true"></i>
+              </button>
               <template v-else>{{ s.skill_name }}</template>
             </li>
           </ul>
@@ -344,7 +426,7 @@
             v-for="(e, i) in educationCards"
             :key="e.id"
             class="edu-card"
-            :class="{ editable: isAuthed }"
+            :class="{ editable: isAuthed, 'is-archived': e.archived }"
             :data-sort-key="e.sortKey"
             :data-entry="`education:${e.id}`"
             v-reveal
@@ -360,6 +442,10 @@
             <img v-if="e.logo" :src="e.logo" :alt="`${e.institute_name} logo`" width="48" height="48" class="edu-logo" />
             <span v-else class="edu-logo edu-monogram" aria-hidden="true">{{ initialsOf(e.institute_name) }}</span>
             <div class="edu-text">
+              <!-- pill on its own line above the name, so it doesn't squeeze the text column on phones -->
+              <span v-if="e.archived" class="archived-pill">
+                <i class="fas fa-box-archive" aria-hidden="true"></i> Archived<span class="visually-hidden"> (hidden from visitors)</span>
+              </span>
               <h4>{{ e.institute_name }}</h4>
               <p class="edu-cert">{{ e.certification }}</p>
               <p class="card-kicker">{{ dateRange(e.start_date, e.finish_date) }}</p>
@@ -424,9 +510,20 @@
       :open="editorOpen"
       :collection="editorCollection"
       :item="editorItem"
+      :initial="editorInitial"
       @close="editorOpen = false"
       @saved="onEditorSaved"
       @deleted="onEditorDeleted"
+    />
+
+    <!-- Read-only reflection pop-up ("Read my reflection" on project / experience cards) -->
+    <ReflectionModal
+      :open="reflectionOpen"
+      :reflections="viewerReflections"
+      :context="reflectionContext"
+      :can-edit="isAuthed"
+      @close="closeReflections"
+      @edit="editReflection"
     />
   </div>
 </template>
@@ -438,6 +535,10 @@ import { profile } from '../content/profile.js'
 import { getCached, saveOrder } from '../lib/api.js'
 import { isAuthed } from '../lib/auth.js'
 import { activeSection, prefersReducedMotion, scrollToSection } from '../lib/scrollspy.js'
+import { dateRange } from '../lib/date.js'
+import RichText from '../components/RichText.js'
+// Small and needed by visitors, so it ships with the page (no extra request on first click)
+import ReflectionModal from '../components/ReflectionModal.vue'
 
 // Editor pop-up: its own chunk, only fetched when an editor is signed in
 const EntryEditor = defineAsyncComponent(() => import('../components/editor/EntryEditor.vue'))
@@ -449,25 +550,6 @@ const year = new Date().getFullYear()
 
 // ── Small presentational helpers ─────────────────────────────────────────────
 function isUrl(v){ return typeof v === 'string' && /^https?:\/\//i.test(v.trim()) }
-
-function lines(text){
-  return String(text ?? '')
-    .split(/\r?\n/)
-    .map((l) => l.replace(/^\s*(?:[•▪◦*]\s*|-\s+|\d+[.)]\s+)/, '').trim())
-    .filter(Boolean)
-}
-
-// Renders multi-line text as a bullet list, single-line text as a paragraph
-const RichText = {
-  props: { text: { type: String, default: '' } },
-  setup(props){
-    return () => {
-      const ls = lines(props.text)
-      if(ls.length > 1) return h('ul', { class: 'bullets' }, ls.map((l, i) => h('li', { key: i }, l)))
-      return h('p', null, ls[0] || '')
-    }
-  }
-}
 
 // Skeletons while loading / a quiet note on failure (the single retry lives at page level)
 const SectionStatus = {
@@ -548,22 +630,6 @@ const ReorderBar = {
       }, [h('i', { class: 'fas fa-arrow-down', 'aria-hidden': 'true' })])
     ])
   }
-}
-
-function monthYear(iso){
-  if(!iso || typeof iso !== 'string') return ''
-  const [y, m] = iso.split('-')
-  const yi = Number(y), mi = Number(m)
-  if(!yi) return ''
-  if(!mi) return String(yi)
-  return new Date(yi, mi - 1, 1).toLocaleString('en-SG', { month: 'short', year: 'numeric' })
-}
-
-function dateRange(start, end, openEnded = true){
-  const s = monthYear(start), e = monthYear(end)
-  if(s && e) return s === e ? s : `${s} – ${e}`
-  if(s) return openEnded ? `${s} – Present` : s
-  return e
 }
 
 function initialsOf(name){
@@ -659,19 +725,24 @@ const res = reactive(Object.fromEntries(
   Object.keys(SOURCES).map((k) => [k, { data: null, loading: true, error: '' }])
 ))
 
+// Only the newest load of each section may write its result (e.g. a response requested while
+// signed in must not land after the reload that signing out started)
+const loadSeq = {}
 async function load(key){
+  const seq = (loadSeq[key] = (loadSeq[key] || 0) + 1)
   const r = res[key]
   r.loading = true
   r.error = ''
   const { cached, fresh } = getCached(SOURCES[key], { transform: sanitize })
   if(cached && !r.data) r.data = cached
   try{
-    r.data = await fresh
+    const data = await fresh
+    if(seq === loadSeq[key]) r.data = data
   }catch(err){
     console.warn(`[portfolio] ${SOURCES[key]} failed:`, err)
-    if(!r.data) r.error = 'This section could not be loaded right now.'
+    if(seq === loadSeq[key] && !r.data) r.error = 'This section could not be loaded right now.'
   }finally{
-    r.loading = false
+    if(seq === loadSeq[key]) r.loading = false
   }
 }
 
@@ -682,9 +753,24 @@ function loadAll(){
     .map((k) => load(k))
 }
 
-function isEmpty(r){ return !r.loading && !r.error && Array.isArray(r.data) && r.data.length === 0 }
+// ── Archived rows ────────────────────────────────────────────────────────────
+// The API only sends archived rows to a signed-in editor, who sees them in place, marked
+// "Archived". Visitors never get them; filtering here as well covers a stale cached copy.
+function isArchived(row){ return row?.archived === true }
+function visibleRows(rows){
+  const list = Array.isArray(rows) ? rows : []
+  return isAuthed.value ? list : list.filter((r) => !isArchived(r))
+}
 
-const anyFailed = computed(() => Object.values(res).some((r) => r.error && !r.data))
+function isEmpty(r){ return !r.loading && !r.error && Array.isArray(r.data) && visibleRows(r.data).length === 0 }
+
+// Reflections only add buttons to other cards, so a failed /api/e-portfolio leaves nothing
+// visibly missing for visitors: only the editor (who also loses the Unlinked list) is told.
+const failedKeys = computed(() => Object.keys(res).filter((k) =>
+  res[k].error && !res[k].data && (k !== 'activities' || isAuthed.value)
+))
+const anyFailed = computed(() => failedKeys.value.length > 0)
+const onlyReflectionsFailed = computed(() => failedKeys.value.length === 1 && failedKeys.value[0] === 'activities')
 
 // "Waking up the server" notice: only if something is still empty after a few seconds
 const slowTimerFired = ref(false)
@@ -694,8 +780,8 @@ const showWaking = computed(() =>
 )
 
 // ── Reorder state (editor only; declared here because the view models read it) ──
-// List keys: projects | activities (E-Portfolio table) | timeline (work + community) | education
-const ORDER_LISTS = ['projects', 'activities', 'timeline', 'education']
+// List keys: projects | timeline (work + community) | education
+const ORDER_LISTS = ['projects', 'timeline', 'education']
 const reorder = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, false])))
 const orderOverride = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, null])))
 const orderStatus = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, { state: '', text: '' }])))
@@ -703,7 +789,7 @@ const orderStatus = reactive(Object.fromEntries(ORDER_LISTS.map((k) => [k, { sta
 // ── View models ──────────────────────────────────────────────────────────────
 // sortKey identifies an item inside its list; api is the collection used by /api/order
 const projectBase = computed(() =>
-  orderRows(res.projects.data, byRecency('start_date', 'end_date'))
+  orderRows(visibleRows(res.projects.data), byRecency('start_date', 'end_date'))
     .map((p) => {
       let tags = splitTags(p.technologies)
       let tagsFromSkills = false
@@ -714,49 +800,31 @@ const projectBase = computed(() =>
           tagsFromSkills = true
         }
       }
-      return { ...p, tags, tagsFromSkills, sortKey: String(p.id), api: 'projects' }
+      return { ...p, archived: isArchived(p), tags, tagsFromSkills, sortKey: String(p.id), api: 'projects', entryKey: p.id != null ? `projects:${p.id}` : null }
     })
 )
 const projectCards = computed(() => withOverride(projectBase.value, orderOverride.projects))
+// The wide "featured" card is the first one visitors see, so the editor previews the public
+// layout (archived cards otherwise count as normal cards: limits, "Show all", reordering)
+const featuredProjectKey = computed(() => {
+  const live = projectCards.value.filter((p) => !p.archived)
+  return live.length > 2 ? live[0].sortKey : null
+})
 const showAllProjects = ref(false)
 const shownProjects = computed(() =>
   (showAllProjects.value || reorder.projects) ? projectCards.value : projectCards.value.slice(0, PROJECT_LIMIT)
 )
 
-const activityBase = computed(() =>
-  orderRows(res.activities.data, byRecency('start_date', 'finish_date'))
-    .map((a) => ({
-      ...a,
-      sortKey: String(a.id),
-      api: 'e-portfolio',
-      // Pull URLs out of each line ("Slides: https://…" works too); text before the URL becomes the label
-      links: (() => {
-        const seen = new Set()
-        const out = []
-        for(const line of lines(a.artefacts_evidence_links_texts)){
-          const m = line.match(/https?:\/\/\S+/i)
-          if(!m || seen.has(m[0])) continue
-          seen.add(m[0])
-          let label = line.slice(0, m.index).replace(/[\s:–—-]+$/, '').trim()
-          if(!label){
-            try{ label = new URL(m[0]).hostname.replace(/^www\./, '') }catch{ label = 'Evidence' }
-          }
-          out.push({ url: m[0], label })
-        }
-        return out
-      })()
-    }))
-)
-const activityCards = computed(() => withOverride(activityBase.value, orderOverride.activities))
-
 // Work + community share ONE sort_order sequence, so the merged timeline can be ordered freely
 const timelineBase = computed(() => {
-  const work = (res.work.data || []).map((w) => ({
+  const work = visibleRows(res.work.data).map((w) => ({
     key: `w-${w.id}`,
     sortKey: `w-${w.id}`,
     api: 'work',
     id: w.id,
+    entryKey: w.id != null ? `work:${w.id}` : null,
     sort_order: w.sort_order,
+    archived: isArchived(w),
     kind: 'Work',
     title: w.role || w.company_name,
     org: w.role ? w.company_name : '',
@@ -765,12 +833,14 @@ const timelineBase = computed(() => {
     description: w.description,
     logo: logoSrc(w.organization_logo)
   }))
-  const community = (res.community.data || []).map((c) => ({
+  const community = visibleRows(res.community.data).map((c) => ({
     key: `c-${c.id}`,
     sortKey: `c-${c.id}`,
     api: 'community',
     id: c.id,
+    entryKey: c.id != null ? `community:${c.id}` : null,
     sort_order: c.sort_order,
+    archived: isArchived(c),
     kind: 'Leadership & community',
     title: c.role || c.programme_name,
     org: c.role ? c.programme_name : '',
@@ -811,7 +881,7 @@ function rankLabel(label){
   return 0
 }
 const skillGroups = computed(() => {
-  const list = res.skills.data || []
+  const list = visibleRows(res.skills.data)
   const byCategory = list.some((s) => s.category)
   const groups = new Map()
   for(const s of list){
@@ -830,25 +900,128 @@ const skillGroups = computed(() => {
 })
 
 const educationBase = computed(() =>
-  orderRows(res.education.data, byRecency('start_date', 'finish_date'))
-    .map((e) => ({ ...e, logo: logoSrc(e.organisation_logo), sortKey: String(e.id), api: 'education' }))
+  orderRows(visibleRows(res.education.data), byRecency('start_date', 'finish_date'))
+    .map((e) => ({ ...e, archived: isArchived(e), logo: logoSrc(e.organisation_logo), sortKey: String(e.id), api: 'education' }))
 )
 const educationCards = computed(() => withOverride(educationBase.value, orderOverride.education))
+
+// ── Reflections (e_portfolio rows) attached to project / experience cards ─────
+// e_portfolio.linked_entry = "work:6" | "community:3" | "projects:2"; null / blank = not linked.
+// Before backend/migrations/2026-12-02_reflection_links.sql runs, rows have no linked_entry
+// at all, so every reflection counts as unlinked (visitors simply see no buttons).
+const LINK_RE = /^(work|community|projects):(\d+)$/
+function linkKeyOf(row){
+  const m = String(row?.linked_entry ?? '').trim().match(LINK_RE)
+  return m ? `${m[1]}:${Number(m[2])}` : ''
+}
+// sort_order first (rows without one after), then oldest first
+function byReflectionOrder(a, b){
+  const ao = hasSortOrder(a) ? a.sort_order : Infinity
+  const bo = hasSortOrder(b) ? b.sort_order : Infinity
+  if(ao !== bo) return ao < bo ? -1 : 1
+  const as = String(a.start_date || '9999'), bs = String(b.start_date || '9999')
+  if(as !== bs) return as.localeCompare(bs)
+  return Number(a.id) - Number(b.id)
+}
+// Has the editor been able to load at least one version of /api/e-portfolio?
+const reflectionsReady = computed(() => Array.isArray(res.activities.data))
+const reflectionIndex = computed(() => {
+  const byEntry = new Map()
+  const unlinked = []
+  // ids per linkable list; null while that list has no data, so a link into it isn't
+  // reported as broken just because the list is still loading (or failed).
+  // Archived cards count as known: their reflections are still linked, not "Unlinked".
+  const known = {}
+  for(const c of ['work', 'community', 'projects']){
+    known[c] = Array.isArray(res[c].data) ? new Set(res[c].data.map((r) => String(r?.id))) : null
+  }
+  const rows = visibleRows(res.activities.data).filter((r) => r && r.id != null).sort(byReflectionOrder)
+  for(const r of rows){
+    const key = linkKeyOf(r)
+    const [collection, id] = key ? key.split(':') : []
+    if(!key || (known[collection] && !known[collection].has(id))){
+      unlinked.push(r)
+      continue
+    }
+    if(!byEntry.has(key)) byEntry.set(key, [])
+    byEntry.get(key).push(r)
+  }
+  return { byEntry, unlinked }
+})
+const unlinkedReflections = computed(() => reflectionIndex.value.unlinked)
+function reflectionsFor(key){ return (key && reflectionIndex.value.byEntry.get(key)) || [] }
+function readLabel(key){
+  const n = reflectionsFor(key).length
+  return n > 1 ? `Read my ${n} reflections` : 'Read my reflection'
+}
+// Editor only: "Archived" (all of them) / "1 archived" for a card's reflections visitors can't see
+function archivedReflectionNote(key){
+  const list = reflectionsFor(key)
+  const n = list.filter(isArchived).length
+  if(!n) return ''
+  return n === list.length ? 'Archived' : `${n} archived`
+}
+function reflectAria(key, name){
+  const note = archivedReflectionNote(key)
+  return `${readLabel(key)} on ${name}${note ? ` (${note.toLowerCase()}, hidden from visitors)` : ''}`
+}
+// Editor only, and only once reflections have loaded (otherwise every card would offer "Add")
+function canAddReflection(key){
+  return !!key && isAuthed.value && reflectionsReady.value && !res.activities.error && !reflectionsFor(key).length
+}
+
+// Read-only viewer
+const reflectionOpen = ref(false)
+const reflectionKey = ref('')
+const reflectionContext = ref('')
+const viewerReflections = computed(() => reflectionsFor(reflectionKey.value))
+function openReflections(key, context, e){
+  // Safari / macOS Firefox don't focus a clicked button: focus it so the viewer records it
+  // as the element to hand focus back to
+  e?.currentTarget?.focus?.({ preventScroll: true })
+  reflectionKey.value = key
+  reflectionContext.value = context || ''
+  reflectionOpen.value = true
+}
+// The viewer hands focus back to whatever opened it (or blurs, if that's gone);
+// otherwise fall back to the card's own button
+function refocusReflectionButton(key){
+  const active = document.activeElement
+  if(active && active !== document.body) return
+  document.querySelector(`[data-reflection="${key}"], [data-add-reflection="${key}"]`)?.focus({ preventScroll: true })
+}
+async function closeReflections(){
+  reflectionOpen.value = false
+  await nextTick()
+  refocusReflectionButton(reflectionKey.value)
+}
+async function editReflection(id){
+  await closeReflections()
+  openEditor('activities', id)
+}
+// The last reflection on the open card was deleted / moved elsewhere: nothing left to show
+watch(() => viewerReflections.value.length, (n) => {
+  if(!n && reflectionOpen.value) closeReflections()
+})
 
 // ── Editor pop-up (EntryEditor) ──────────────────────────────────────────────
 const editorOpen = ref(false)
 const editorCollection = ref('projects')
 const editorItem = shallowRef(null)
+// Starting values for a NEW entry (e.g. { linked_entry: 'work:6' } from a card's "Add reflection")
+const editorInitial = shallowRef(null)
 
-// Editor collection → the res keys to re-fetch, the section to fall back on, the "Add" button
-const EDITOR_SECTION = { projects: 'projects', activities: 'activities', work: 'experience', community: 'experience', skills: 'skills', education: 'education' }
-const ADD_BUTTON_ID = { projects: 'add-projects', activities: 'add-activities', work: 'add-work', community: 'add-community', skills: 'add-skills', education: 'add-education' }
+// Editor collection → the section to fall back on, the "Add" button.
+// Reflections ('activities') live on project / experience cards, so they fall back on Experience,
+// where the Unlinked reflections list is; their focus target is worked out in focusAfterEdit().
+const EDITOR_SECTION = { projects: 'projects', activities: 'experience', work: 'experience', community: 'experience', skills: 'skills', education: 'education' }
+const ADD_BUTTON_ID = { projects: 'add-projects', work: 'add-work', community: 'add-community', skills: 'add-skills', education: 'add-education' }
 // Which reorderable lists show each collection
-const LISTS_FOR = { projects: ['projects'], activities: ['activities'], work: ['timeline'], community: ['timeline'], education: ['education'], skills: [] }
+const LISTS_FOR = { projects: ['projects'], activities: [], work: ['timeline'], community: ['timeline'], education: ['education'], skills: [] }
 
 // The editor needs the real API row (not a view model). Home's cached rows have file blobs
 // stripped; EntryEditor fetches the live row itself whenever it needs files or a logo.
-function openEditor(collection, id = null){
+function openEditor(collection, id = null, initial = null){
   let row = null
   if(id != null){
     const found = (res[collection]?.data || []).find((r) => String(r?.id) === String(id))
@@ -857,7 +1030,16 @@ function openEditor(collection, id = null){
   }
   editorCollection.value = collection
   editorItem.value = row
+  editorInitial.value = row ? null : initial
   editorOpen.value = true
+}
+function addReflection(key){ openEditor('activities', null, { linked_entry: key }) }
+
+// Card a reflection is attached to ('' if none / not loaded)
+function reflectionTarget(id){
+  if(id == null) return ''
+  const row = (res.activities.data || []).find((r) => String(r?.id) === String(id))
+  return row ? linkKeyOf(row) : ''
 }
 
 // Re-run `task` while keeping the edited item (or its section) where it was on screen
@@ -889,11 +1071,25 @@ async function keepScroll(selectors, task){
 }
 
 async function refreshAfterEdit(evt, removed){
-  editorOpen.value = false
   const collection = evt?.collection || editorCollection.value
   const id = evt?.id
+  // Archive / unarchive: the editor stays open (and keeps focus); just refresh the page behind it
+  if(evt?.keepOpen && !removed){
+    if(!res[collection]) return
+    await load(collection)
+    for(const listKey of LISTS_FOR[collection] || []){
+      if(!orderSync[listKey].busy && !orderSync[listKey].queued) orderOverride[listKey] = null
+    }
+    return
+  }
+  editorOpen.value = false
+  // A reflection has no card of its own: anchor on the card it's attached to (a brand-new one
+  // isn't in res yet, so use the card its "Add reflection" button prefilled)
+  const isReflection = collection === 'activities'
+  const cardBefore = isReflection ? (reflectionTarget(id) || linkKeyOf(editorInitial.value)) : ''
   const selectors = [
     !removed && id != null ? `[data-entry="${collection}:${id}"]` : '',
+    cardBefore ? `[data-entry="${cardBefore}"]` : '',
     `#${EDITOR_SECTION[collection] || 'top'}`
   ]
   if(!res[collection]) return
@@ -902,32 +1098,50 @@ async function refreshAfterEdit(evt, removed){
   for(const listKey of LISTS_FOR[collection] || []){
     if(!orderSync[listKey].busy && !orderSync[listKey].queued) orderOverride[listKey] = null
   }
-  // If the button that opened the editor is gone (e.g. the entry was deleted), focus the section's Add button
+  // If the button that opened the editor is gone (e.g. the entry was deleted), focus something nearby
   await nextTick()
   const active = document.activeElement
   if(!active || active === document.body){
-    document.getElementById(ADD_BUTTON_ID[collection])?.focus({ preventScroll: true })
+    focusAfterEdit(collection, isReflection ? (reflectionTarget(id) || cardBefore) : '')
   }
+}
+function inView(el){
+  const r = el?.getBoundingClientRect()
+  return !!r && r.bottom > 0 && r.top < window.innerHeight
+}
+function focusAfterEdit(collection, card){
+  if(collection !== 'activities'){
+    document.getElementById(ADD_BUTTON_ID[collection])?.focus({ preventScroll: true })
+    return
+  }
+  // The card's "Read my reflection" / "Add reflection" button, else the Unlinked list, else Experience's Add.
+  // The card may be in another section (reflection moved there): prefer whichever is on screen,
+  // and if none is, let the browser scroll the first one into view so focus never sits off-screen.
+  const candidates = [
+    card && document.querySelector(`[data-reflection="${card}"], [data-add-reflection="${card}"]`),
+    document.querySelector('.unlinked-panel .ed-btn'),
+    document.getElementById('add-work')
+  ].filter(Boolean)
+  const visible = candidates.find(inView)
+  if(visible) visible.focus({ preventScroll: true })
+  else candidates[0]?.focus()
 }
 function onEditorSaved(evt){ return refreshAfterEdit(evt, false) }
 function onEditorDeleted(evt){ return refreshAfterEdit(evt, true) }
 
 // ── Reorder mode (drag and drop with SortableJS, plus Move up / Move down) ───
 const projectGridEl = ref(null)
-const caseGridEl = ref(null)
 const timelineEl = ref(null)
 const eduListEl = ref(null)
-const LIST_EL = { projects: projectGridEl, activities: caseGridEl, timeline: timelineEl, education: eduListEl }
+const LIST_EL = { projects: projectGridEl, timeline: timelineEl, education: eduListEl }
 
 function listItems(listKey){
   if(listKey === 'projects') return projectCards.value
-  if(listKey === 'activities') return activityCards.value
   if(listKey === 'timeline') return timeline.value
   return educationCards.value
 }
 function baseItems(listKey){
   if(listKey === 'projects') return projectBase.value
-  if(listKey === 'activities') return activityBase.value
   if(listKey === 'timeline') return timelineBase.value
   return educationBase.value
 }
@@ -937,7 +1151,6 @@ function itemName(listKey, key){
   const x = listItems(listKey).find((it) => it.sortKey === key)
   if(!x) return 'item'
   if(listKey === 'projects') return x.project_name || 'project'
-  if(listKey === 'activities') return x.activity_name || 'activity'
   if(listKey === 'timeline') return x.title || x.org || 'experience'
   return x.institute_name || 'education'
 }
@@ -1113,7 +1326,7 @@ async function toggleReorder(listKey){
 }
 
 // If a list element is replaced (e.g. it re-renders after a reload), re-attach Sortable to the new one
-watch([projectGridEl, caseGridEl, timelineEl, eduListEl], () => {
+watch([projectGridEl, timelineEl, eduListEl], () => {
   for(const k of ORDER_LISTS){
     const el = LIST_EL[k].value
     if(!reorder[k] || !SortableLib) continue
@@ -1122,8 +1335,13 @@ watch([projectGridEl, caseGridEl, timelineEl, eduListEl], () => {
   }
 }, { flush: 'post' })
 
-// Signed out (logout or expired session): leave reorder mode everywhere
+// Signing in or out changes what the API sends (archived rows are editor-only), so fetch
+// every section again; the page doesn't need a hard refresh. (A token refresh doesn't flip
+// isAuthed, so it doesn't trigger this.) Until the new data lands, visibleRows() already
+// hides archived rows from a signed-out view.
+// Signed out (logout or expired session): also leave reorder mode everywhere.
 watch(isAuthed, (on) => {
+  Object.keys(SOURCES).forEach((k) => load(k))
   if(on) return
   for(const k of ORDER_LISTS){
     reorder[k] = false
@@ -1138,7 +1356,7 @@ function jump(id){
   }
 }
 
-const SPY_IDS = ['about', 'projects', 'experience', 'activities', 'skills', 'contact']
+const SPY_IDS = ['about', 'projects', 'experience', 'skills', 'contact']
 let spy = null
 // Section whose top has passed the middle band of the viewport
 function currentSection(){
@@ -1458,13 +1676,13 @@ onBeforeUnmount(() => {
 .value-card p{ margin: 0; color: var(--text-secondary); line-height: 1.6; }
 .value-example{ margin-top: 10px !important; font-size: .95rem; }
 
-/* ── Cards (projects / activities) ── */
-.project-grid, .case-grid{
+/* ── Project cards ── */
+.project-grid{
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 18px;
 }
-.project-card, .case-card{
+.project-card{
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1474,19 +1692,19 @@ onBeforeUnmount(() => {
   padding: 24px;
   transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
 }
-.project-card:hover, .case-card:hover{ transform: translateY(-3px); border-color: var(--accent); box-shadow: var(--shadow); }
+.project-card:hover{ transform: translateY(-3px); border-color: var(--accent); box-shadow: var(--shadow); }
 .project-card.featured{ grid-column: 1 / -1; }
-.project-card h3, .case-title{ margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--text-primary); }
+.project-card h3{ margin: 0; font-size: 1.25rem; font-weight: 700; color: var(--text-primary); }
 .card-kicker{
   margin: 0;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
   font-size: .85rem;
   color: var(--muted);
 }
-.case-org, .timeline-org{ margin: 0; font-weight: 600; color: var(--text-secondary); }
+.timeline-org{ margin: 0; font-weight: 600; color: var(--text-secondary); }
 .card-body{ color: var(--text-secondary); line-height: 1.65; margin: 0; }
 /* Long pasted URLs in API text must wrap instead of widening the page on phones */
-.card-body, .more-block, .timeline-body, .project-card, .case-card, .skill-group, .edu-card{ overflow-wrap: anywhere; }
+.card-body, .more-block, .timeline-body, .project-card, .skill-group, .edu-card{ overflow-wrap: anywhere; }
 .card-body :deep(p){ margin: 0; }
 :deep(.bullets){ margin: 0; padding-left: 1.2em; }
 :deep(.bullets li){ margin: 2px 0; }
@@ -1522,11 +1740,46 @@ onBeforeUnmount(() => {
   width: fit-content;
 }
 .more[open] summary{ margin-bottom: 8px; }
-.more-block h4, .more-block h5{ margin: 10px 0 4px; font-size: .95rem; color: var(--text-primary); }
+.more-block h4{ margin: 10px 0 4px; font-size: .95rem; color: var(--text-primary); }
 
-.card-links{ display: flex; flex-wrap: wrap; gap: 16px; margin-top: auto; padding-top: 6px; }
+.card-links{ display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: auto; padding-top: 6px; }
 .card-links a{ color: var(--accent); font-weight: 600; text-decoration: none; }
 .card-links a:hover{ text-decoration: underline; text-underline-offset: 3px; }
+.timeline-body .card-links{ margin-top: 10px; padding-top: 0; }
+
+/* "Read my reflection": a real button that looks like the card's other links */
+.reflect-btn{
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.reflect-btn:hover{ text-decoration: underline; text-underline-offset: 3px; }
+/* Editor only: quiet "Add reflection" on cards that don't have one yet */
+.add-reflect-btn{
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--surface-border);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: .82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color .2s ease, border-color .2s ease;
+}
+.add-reflect-btn i{ font-size: .7rem; }
+.add-reflect-btn:hover{ color: var(--accent); border-color: var(--accent); }
+@media (pointer: coarse){
+  .reflect-btn, .add-reflect-btn, .unlinked-list .ed-btn{ min-height: 44px; }
+}
 
 .show-more, .link-btn{
   background: none;
@@ -1699,7 +1952,6 @@ onBeforeUnmount(() => {
 .edit-btn{ position: absolute; top: 12px; right: 12px; z-index: 2; }
 /* Keep the date line clear of the Edit button */
 .project-card.editable > .card-kicker,
-.case-card.editable > .card-kicker,
 .timeline-body.editable > .card-kicker{ padding-right: 44px; min-height: 24px; }
 .edu-edit{ position: static; margin-left: auto; }
 .edu-card.editable .edu-text{ flex: 1 1 auto; min-width: 0; }
@@ -1710,6 +1962,32 @@ onBeforeUnmount(() => {
   .editable:focus-within > .edit-btn,
   .edit-btn:focus-visible{ opacity: 1; }
 }
+
+/* Reflections that aren't attached to a card yet (end of Experience) */
+.unlinked-panel{
+  margin-top: 28px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+}
+.unlinked-title{
+  display: flex; align-items: center; gap: 8px;
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--text-primary);
+}
+.unlinked-title i{ color: var(--accent); font-size: .9rem; }
+.unlinked-hint{ margin: 4px 0 12px; font-size: .9rem; color: var(--text-secondary); }
+.unlinked-list{ list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.unlinked-list li{
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--surface-border);
+  background: var(--surface);
+}
+.unlinked-name{ min-width: 0; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
 
 /* Skill chips become buttons in editor mode */
 .chips li.chip-editable{ padding: 0; background: none; }
@@ -1727,6 +2005,39 @@ onBeforeUnmount(() => {
 .chip-btn i{ font-size: .7rem; opacity: .75; }
 .chip-btn:hover{ border-style: solid; }
 .chip-btn:hover i{ opacity: 1; }
+
+/* ── Archived items (editor only: the API never sends them to visitors) ──
+   Faded and dashed, in their usual place; the pill and every control (edit, reorder, the
+   card links and the "Read more" toggle) stay at full strength, so their text keeps its
+   contrast in both themes (only non-interactive text is faded) */
+.archived-pill{
+  display: inline-flex; align-items: center; gap: 6px;
+  align-self: flex-start;
+  width: fit-content;
+  flex-shrink: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px dashed var(--muted);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.archived-pill i{ font-size: .7rem; color: var(--muted); }
+.archived-pill-sm{ align-self: center; padding: 0 8px; font-size: .7rem; }
+.edu-text .archived-pill{ display: flex; margin-bottom: 4px; }
+.project-card.is-archived,
+.timeline-item.is-archived .timeline-body,
+.edu-card.is-archived{ border-style: dashed; border-color: var(--muted); }
+.project-card.is-archived > :not(.archived-pill):not(.edit-btn):not(.reorder-bar):not(.card-links):not(.more),
+.project-card.is-archived > .more > :not(summary),
+.timeline-item.is-archived .timeline-body > :not(.archived-pill):not(.edit-btn):not(.reorder-bar):not(.card-links),
+.timeline-item.is-archived .timeline-marker,
+.edu-card.is-archived > :not(.edu-text):not(.edit-btn):not(.reorder-bar),
+.edu-card.is-archived .edu-text > :not(.archived-pill){ opacity: .6; }
+.chips li.chip-archived .chip-btn{ background: transparent; border-color: var(--muted); color: var(--text-secondary); }
 
 /* Reorder hint + live status (OrderPanel is a render function: inner elements need :deep) */
 .order-panel :deep(.reorder-hint){
@@ -1778,10 +2089,9 @@ onBeforeUnmount(() => {
 
 /* While reordering: everything visible (no reveal hiding), no hover lift, themed drag states */
 .reordering .reveal{ opacity: 1; transform: none; transition: none; }
-.reordering .project-card:hover, .reordering .case-card:hover{ transform: none; }
+.reordering .project-card:hover{ transform: none; }
 .reordering .sortable-ghost, .reordering .reveal.sortable-ghost{ opacity: .5; }
 .project-card.sortable-ghost,
-.case-card.sortable-ghost,
 .edu-card.sortable-ghost,
 .sortable-ghost .timeline-body{
   border: 2px dashed var(--accent);
@@ -1789,7 +2099,6 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 .project-card.sortable-chosen,
-.case-card.sortable-chosen,
 .edu-card.sortable-chosen,
 .sortable-chosen .timeline-body{
   border-color: var(--accent);
@@ -1799,7 +2108,7 @@ onBeforeUnmount(() => {
 .sortable-chosen :deep(.drag-handle){ cursor: grabbing; }
 
 @media (prefers-reduced-motion: reduce){
-  .ed-btn, .icon-btn, .reorder-bar :deep(.icon-btn){ transition: none; }
+  .ed-btn, .icon-btn, .reorder-bar :deep(.icon-btn), .add-reflect-btn{ transition: none; }
 }
 
 /* ── Loading skeletons ── */
@@ -1845,7 +2154,9 @@ onBeforeUnmount(() => {
 @media print{
   .reveal{ opacity: 1 !important; transform: none !important; transition: none !important; }
   .waking-toast{ display: none; }
-  .editor-tools, .edit-btn, .reorder-bar, .order-panel, .chip-btn i{ display: none !important; }
+  .editor-tools, .edit-btn, .reorder-bar, .order-panel, .chip-btn i, .archived-pill{ display: none !important; }
+  /* Pop-up triggers do nothing on paper; the unlinked list is editor-only */
+  .reflect-btn, .add-reflect-btn, .unlinked-panel{ display: none !important; }
 }
 
 /* ── Responsive ── */
