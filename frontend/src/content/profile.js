@@ -23,7 +23,7 @@ export const profile = {
 
   // DRAFT one-line value statement — rewrite in your own words.
   // Formula: what you do + for whom / what kind of problems.
-  headline: 'I turn business needs into working software, and I lead the teams that ship it.',
+  headline: 'Turning business needs into working software, working with teams that build it.',
 
   // 2–3 sentence intro (first person, specific). Built from your current résumé.
   summary:
